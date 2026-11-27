@@ -149,6 +149,11 @@ export function crossedHold(holds: EffectiveHold[], triggered: ReadonlySet<strin
   return fired
 }
 
+/** The holds Play from a frame paused at `time` must not fire: during a take, that frame's own, since Play resumes at once there; otherwise none. */
+export function holdsSkippedOnPlay(time: number, fps: number, taking: boolean): string[] {
+  return taking ? [holdIdAt(time, fps)] : []
+}
+
 /** True when a hold not yet fired lies at or after `time`: only then does the player watch every frame for it. */
 export function hasHoldAhead(holds: EffectiveHold[], triggered: ReadonlySet<string>, time: number): boolean {
   return holds.some((hold) => !triggered.has(hold.id) && hold.time >= time)

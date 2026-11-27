@@ -280,6 +280,31 @@ describe('take recording: the log', () => {
     expect(shape(savedPieces())).toEqual([{ frozen: false, startTime: 1, duration: 3 }])
   })
 
+  it.each(['play heard at once', 'play heard after the element resumed'])('a hold that ends by its own resume leaves no start time for the next stop (%s)', async (order) => {
+    const video = new FakeVideo(false, 1)
+    setup(video)
+    await toggleTake()
+    clock = 0.5
+    useVideoStore.getState().beginAutoHold(1.5)
+    video.seek(1.5)
+    video.pause()
+    clock = 1.5
+    useVideoStore.getState().endAutoHold()
+    if (order === 'play heard at once') video.play()
+    else {
+      video.paused = false
+      video.dispatchEvent(new Event('play'))
+    }
+    clock = 2.6
+    video.currentTime = 3
+    video.pause()
+    clock = 2.75
+    video.play()
+    clock = 3
+    await finish()
+    expect(shape(savedPieces())).toEqual([{ frozen: false, startTime: 1, duration: 3 }])
+  })
+
   it('a user pause during the player\'s hold adds a stop that arrived when the hold began', async () => {
     const video = new FakeVideo(false, 1)
     setup(video)

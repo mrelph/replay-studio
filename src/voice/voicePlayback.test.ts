@@ -16,6 +16,7 @@ import {
   hasHoldAhead,
   hasVoiceAhead,
   holdIdAt,
+  holdsSkippedOnPlay,
   playVoiceClip,
   takeCarryPosition,
   takeHoldSeconds,
@@ -798,5 +799,28 @@ describe('hasHoldAhead', () => {
     expect(hasHoldAhead([hold], new Set(['hold-10']), 0)).toBe(false)
     expect(hasHoldAhead([hold], new Set(), hold.time + 0.001)).toBe(false)
     expect(hasHoldAhead([], new Set(), 0)).toBe(false)
+  })
+})
+
+describe('holdsSkippedOnPlay', () => {
+  const T30 = 30
+  // The in-app test's t2: paused on frame 105 (snapped to 3.5), the drawing's 1.4 s freeze starts a hair later on the same frame.
+  const holds = effectiveHolds([ann('freeze', 'freeze', 3.5000333333333336, 1.4), ann('later', 'freeze', timeForFrame(113, T30) + 0.00003, 1)], [], T30)
+  const paused = 3.5
+
+  it('during a take, Play from a paused frame skips that frame\'s hold: the first ticks after Play no longer fire it', () => {
+    const triggered = new Set<string>()
+    expect(crossedHold(holds, triggered, paused, timeForFrame(107, T30))?.id).toBe('hold-105')
+    for (const id of holdsSkippedOnPlay(paused, T30, true)) triggered.add(id)
+    expect(crossedHold(holds, triggered, paused, timeForFrame(107, T30))).toBeUndefined()
+  })
+
+  it('a later frame\'s hold still fires when playback reaches it', () => {
+    const triggered = new Set(holdsSkippedOnPlay(paused, T30, true))
+    expect(crossedHold(holds, triggered, paused, timeForFrame(114, T30))?.id).toBe('hold-113')
+  })
+
+  it('skips nothing outside a take', () => {
+    expect(holdsSkippedOnPlay(paused, T30, false)).toEqual([])
   })
 })
