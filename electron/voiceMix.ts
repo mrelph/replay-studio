@@ -66,7 +66,7 @@ export function voiceFilterParts(baseLabel: string, outLabel: string, input: Voi
       const fadeOut = Math.max(0, duration - RUN_FADE_SECONDS)
       parts.push(
         format +
-          `atrim=start_sample=${startSample}:end_sample=${endSample},asetpts=PTS-STARTPTS,` +
+          `asetpts=PTS-STARTPTS,atrim=start_sample=${startSample}:end_sample=${endSample},asetpts=PTS-STARTPTS,` +
           `afade=t=in:d=${num(RUN_FADE_SECONDS)},afade=t=out:st=${num(fadeOut)}:d=${num(RUN_FADE_SECONDS)},` +
           `adelay=delays=${Math.round(track.outStart * SAMPLE_RATE)}S:all=1[${label}]`
       )
@@ -120,7 +120,7 @@ export function validateVoiceMix(voice: unknown): string | null {
   for (const w of duckWindows) {
     if (!w || typeof w !== 'object') return 'Invalid voice duck window'
     const { start, end } = w as Record<string, unknown>
-    if (!isNonNegative(start) || !isNonNegative(end) || end < start) return 'Invalid voice duck window'
+    if (!isSeconds(start) || !isSeconds(end) || end < start) return 'Invalid voice duck window'
   }
   if (!isNonNegative(duckGain) || duckGain > 1) return 'Invalid voice duck gain'
   return null

@@ -7,7 +7,8 @@ import { renderClip as defaultRenderClip, type RenderClipOptions } from './clipR
 import { estimateEncodeBytes, type ReelPart, type ReelPlan } from './reelPlan'
 import type { SpeedRegionLike } from './speedMap'
 import { renderTitleCardRgba, type TitleCardInput } from './titleCard'
-import { alignVoiceToCarriers, placeVoice } from './voiceMix'
+import { alignVoiceToCarriers, placeVoice, withVoiceFreezes } from './voiceMix'
+import { exportSpeedSteps } from './outputTimeline'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 
 /** Share of the progress bar given to the final join (it copies video, so it's quick). */
@@ -139,8 +140,9 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
   if (plan.parts.length === 0) return { success: false, error: 'The reel has no clips', keptClips }
   // Parts are joined by stream copy, so all of them need audio once any clip has voice.
   const alignedVoice = alignVoiceToCarriers(annotations, voiceClips ?? [], probe.fps)
+  const timing = { freezes: withVoiceFreezes(annotations, alignedVoice, probe.fps), speedSteps: exportSpeedSteps(speedRegions ?? [], probe) }
   const forceAudio = alignedVoice.length > 0 && plan.parts.some(
-    (part) => part.kind === 'clip' && placeVoice(part.segments, part.clip, alignedVoice, probe.fps).length > 0
+    (part) => part.kind === 'clip' && placeVoice(part.segments, part.clip, alignedVoice, probe.fps, timing).length > 0
   )
   if (signal.aborted) return { success: false, error: 'Cancelled', keptClips }
 

@@ -243,6 +243,18 @@ describe('renderClip voice', () => {
     expect(start.mock.calls[1][0].forceAudio).toBe(true)
   })
 
+  it('sends the rest of a take piece that started before the in point', async () => {
+    const start = setup()
+    setVoiceAudio('TK', { arrayBuffer: async () => new Uint8Array([5]).buffer } as unknown as Blob)
+    const piece = { id: 'p', startTime: 1, duration: 3, frozen: false, mime: 'audio/webm', take: { id: 'TK', offset: 0.5 } }
+    expect(await run({ clip: { start: 2, end: 10 }, voiceClips: [piece] })).toEqual({ success: true })
+    const tracks = start.mock.calls[0][0].voice.tracks
+    expect(tracks).toHaveLength(1)
+    expect(tracks[0]).toMatchObject({ recording: 0, outStart: 0, exact: true })
+    expect(tracks[0].offset).toBeCloseTo(1.5, 9)
+    expect(tracks[0].duration).toBeCloseTo(2, 9)
+  })
+
   it('fails before encoding with more than 40 voice clips in the clip', async () => {
     const start = setup()
     const many = Array.from({ length: 41 }, (_, i) => ({ id: `v${i}`, startTime: i * 0.2, duration: 0.3, frozen: false, mime: 'audio/webm' }))

@@ -110,7 +110,7 @@ describe('voiceFilterParts', () => {
       recordingInputs: [2], tracks: [run(0, 1.25, 2.5, 3)], duckWindows: [], duckGain: 0.25, totalDuration: 10,
     })
     expect(parts[0]).toBe(
-      '[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=start_sample=60000:end_sample=204000,' +
+      '[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,atrim=start_sample=60000:end_sample=204000,' +
         'asetpts=PTS-STARTPTS,afade=t=in:d=0.005,afade=t=out:st=2.995:d=0.005,adelay=delays=120000S:all=1[voice0]'
     )
   })
@@ -168,6 +168,9 @@ describe('validateVoiceMix', () => {
     expect(validateVoiceMix(mix({ tracks: [track(0, 0)] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ tracks: [{ ...track(), exact: 'yes' }] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ duckWindows: [{ start: 3, end: 2 }] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ duckWindows: [{ start: 0, end: 86400 }] }))).toBeNull()
+    expect(validateVoiceMix(mix({ duckWindows: [{ start: 0, end: 86401 }] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ duckWindows: [{ start: 86401, end: 86402 }] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ duckGain: 1.5 }))).not.toBeNull()
     expect(validateVoiceMix(mix({ duckGain: Number.POSITIVE_INFINITY }))).not.toBeNull()
   })

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removes the whole take.
 - MP4 exports play an unedited take as one continuous recording, with no gap
   or click where its pieces meet.
+- A clip, reel or export whose in point falls inside a take starts with the
+  take's voice already running.
 
 ### Changed
 - The project file is version 1.6 and stores each take's audio once. 1.10.0

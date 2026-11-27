@@ -246,9 +246,10 @@ describe('takes', () => {
     speedRegions: { start: number; end: number; speed: number }[] = [],
   ) => {
     const aligned = alignVoiceToCarriers(annotations, pieces, 30)
-    const steps = exportSpeedSteps(speedRegions, { duration: 20, fps: 30 })
-    const { segments } = buildOutputTimeline(clip, withVoiceFreezes(annotations, aligned, 30), 30, steps, 30)
-    return placeVoice(segments, clip, aligned, 30)
+    const speedSteps = exportSpeedSteps(speedRegions, { duration: 20, fps: 30 })
+    const freezes = withVoiceFreezes(annotations, aligned, 30)
+    const { segments } = buildOutputTimeline(clip, freezes, 30, speedSteps, 30)
+    return placeVoice(segments, clip, aligned, 30, { freezes, speedSteps })
   }
   const mixOf = async (placements: ReturnType<typeof placeVoice>) => {
     const keys: string[] = []
@@ -363,14 +364,53 @@ describe('takes', () => {
     for (const t of mix!.tracks) expect(t.offset >= 6 || t.offset + t.duration <= 3).toBe(true)
   })
 
-  it('leaves out a piece before the in point and cuts the run at the output end', async () => {
+  it('trims a piece running past the in point and cuts the run at the output end', async () => {
     const pieces = [piece('a', 1, 1, false, 0), piece('b', 2, 3, true, 1, 3), piece('c', 2, 3, false, 4), piece('d', 5, 2, true, 7, 2)]
     const placed = place({ start: 1.5, end: 4 }, [], pieces)
-    expect(placed.map((p) => p.id)).toEqual(['b', 'c'])
+    expect(placed.map((p) => p.id)).toEqual(['a', 'b', 'c'])
     const { mix } = await mixOf(placed)
     expect(mix?.tracks).toHaveLength(1)
-    expect(mix?.tracks[0]).toMatchObject({ recording: 0, offset: 1, outStart: 0.5, exact: true })
-    expect(mix?.tracks[0].duration).toBeCloseTo(5, 9)
+    expect(mix?.tracks[0]).toMatchObject({ recording: 0, offset: 0.5, outStart: 0, exact: true })
+    expect(mix?.tracks[0].duration).toBeCloseTo(5.5, 9)
+  })
+
+  describe('a playing piece that starts before the in point', () => {
+    const only = (placed: ReturnType<typeof placeVoice>) => placed.map((p) => ({ id: p.id, outStart: p.outStart, offset: +p.offset.toFixed(9), duration: +p.duration.toFixed(9) }))
+
+    it('starts at the in point with the audio the full export plays there', () => {
+      expect(only(place({ start: 2.5, end: 10 }, [], [piece('a', 1, 3, false, 0.25)]))).toEqual([{ id: 'a', outStart: 0, offset: 1.75, duration: 1.5 }])
+    })
+
+    it('counts an existing freeze between its start and the in point', () => {
+      expect(only(place({ start: 2.5, end: 10 }, [{ startTime: 2, freezeDuration: 2 }], [piece('a', 1, 6, false, 0)]))).toEqual([{ id: 'a', outStart: 0, offset: 3.5, duration: 2.5 }])
+    })
+
+    it('counts the slowed time inside a 0.5x region', () => {
+      expect(only(place({ start: 2.5, end: 10 }, [], [piece('a', 1, 5, false, 0)], [{ start: 0, end: 5, speed: 0.5 }]))).toEqual([{ id: 'a', outStart: 0, offset: 3, duration: 2 }])
+    })
+
+    it('is dropped when its audio ends before the in point', () => {
+      expect(place({ start: 2.5, end: 10 }, [], [piece('a', 1, 1.5, false, 0), piece('b', 1, 1, false, 2)])).toEqual([])
+    })
+
+    it('joins the next piece of its take into one run', async () => {
+      const pieces = [piece('a', 1, 3, false, 0), piece('b', 4, 2, true, 3, 2), piece('c', 4, 3, false, 5)]
+      const { mix } = await mixOf(place({ start: 2.5, end: 10 }, [], pieces))
+      expect(mix?.tracks).toHaveLength(1)
+      expect(mix?.tracks[0]).toMatchObject({ recording: 0, offset: 1.5, outStart: 0, exact: true })
+      expect(mix?.tracks[0].duration).toBeCloseTo(6.5, 9)
+    })
+
+    it('still drops a release 1 playing clip that starts before the in point', () => {
+      expect(place({ start: 2.5, end: 10 }, [], [voice('r', 1, 3, false)])).toEqual([])
+    })
+
+    it('counts its take as a recording in the clip', () => {
+      const spanning = Array.from({ length: 41 }, (_, i) => piece(`s${i}`, 0, 10, false, 0, undefined, `S${i}`))
+      const freezes = withVoiceFreezes([], spanning, 30)
+      expect(voiceLimitError({ start: 1, end: 5 }, spanning, 30)).toBeNull()
+      expect(voiceLimitError({ start: 1, end: 5 }, spanning, 30, { freezes })).toBe('Too many voice clips in this clip (max 40)')
+    })
   })
 
   it('keeps two takes in separate recordings and release 1 clips in their own', async () => {

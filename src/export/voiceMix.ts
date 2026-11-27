@@ -3,7 +3,9 @@ import type { VoiceClip, VoiceDuck } from '@/types/voice'
 import { frameIndexAt } from '@/utils/frames'
 import { DUCK_GAIN, voiceAudioKey, voiceHoldSeconds } from '@/utils/voiceClips'
 import { getVoiceAudio } from '@/voice/voiceAudio'
+import { playOutSeconds } from '@/voice/takePieces'
 import { frozenVoiceInside, segmentOutputDuration, type FreezeAnnotationLike } from './outputTimeline'
+import type { SpeedStep } from './speedMap'
 
 export const MAX_VOICE_CLIPS_PER_CLIP = 40
 export const MAX_VOICE_PIECES_PER_CLIP = 400
@@ -62,6 +64,19 @@ export function withVoiceFreezes(annotations: CarrierLike[], voiceClips: VoiceCl
   return [...annotations, ...voice]
 }
 
+/** The export's timing before the in point: its freeze entries (withVoiceFreezes) and speed steps. */
+export interface VoiceTiming {
+  freezes: FreezeAnnotationLike[]
+  speedSteps?: SpeedStep[]
+}
+
+/** A playing take piece starting on a frame before the in point whose audio still runs there: the output seconds the full export plays from its start to the in point (playOutSeconds). Otherwise null. */
+function leadIn(clip: Pick<Clip, 'start' | 'end'>, voice: AlignedVoiceClip, fps: number, timing?: VoiceTiming): number | null {
+  if (!timing || !voice.take || voice.frozen || frameIndexAt(voice.startTime, fps) >= frameIndexAt(clip.start, fps)) return null
+  const lead = playOutSeconds(voice.startTime, clip.start, timing.freezes, fps, timing.speedSteps)
+  return voice.duration - lead > JOIN_OFFSET_EPSILON ? lead : null
+}
+
 /** Frozen clips: frozenVoiceInside, the rule buildOutputTimeline uses for their holds. Playing clips: startTime in [clip.start, clip.end); a playing take piece also on the in-point's own frame, where its frozen piece is held. */
 function inClip(clip: Pick<Clip, 'start' | 'end'>, voice: AlignedVoiceClip, fps: number): boolean {
   if (voice.frozen) return frozenVoiceInside(clip, voice.startTime, fps, voice.carrierFreeze !== undefined)
@@ -69,8 +84,8 @@ function inClip(clip: Pick<Clip, 'start' | 'end'>, voice: AlignedVoiceClip, fps:
   return voice.startTime >= clip.start && voice.startTime < clip.end
 }
 
-/** Places clips inside the clip (inClip) on the output timeline. Frozen: the output start of the hold segment whose srcTime is on the clip's frame. Playing: output time of its source time (through play segments' speed); a playing take piece on a held frame starts at the end of that frame's hold. duration is cut at the output's end; a release 1 clip left with < 0.05 s is dropped, a take piece only when nothing is left. duck is true for playing clips and every take piece. */
-export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' | 'end'>, voiceClips: AlignedVoiceClip[], fps: number): VoicePlacement[] {
+/** Places clips inside the clip (inClip) on the output timeline. Frozen: the output start of the hold segment whose srcTime is on the clip's frame. Playing: output time of its source time (through play segments' speed); a playing take piece on a held frame starts at the end of that frame's hold. duration is cut at the output's end; a release 1 clip left with < 0.05 s is dropped, a take piece only when nothing is left. With `timing`, a playing take piece that started before the in point and still sounds there starts at 0 with what the full export plays at the in point (leadIn). duck is true for playing clips and every take piece. */
+export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' | 'end'>, voiceClips: AlignedVoiceClip[], fps: number, timing?: VoiceTiming): VoicePlacement[] {
   const starts: number[] = []
   let total = 0
   for (const segment of segments) {
@@ -110,11 +125,12 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
 
   const placements: VoicePlacement[] = []
   for (const voice of voiceClips) {
-    if (!inClip(clip, voice, fps)) continue
-    const outStart = outStartOf(voice)
+    const early = leadIn(clip, voice, fps, timing)
+    if (early === null && !inClip(clip, voice, fps)) continue
+    const outStart = early === null ? outStartOf(voice) : 0
     if (outStart === null) continue
     // A playing take piece kept on the in point's frame with no hold there starts at the in point.
-    const lead = voice.take && !voice.frozen && heldEndOf(voice) === null ? Math.max(0, clip.start - voice.startTime) : 0
+    const lead = early ?? (voice.take && !voice.frozen && heldEndOf(voice) === null ? Math.max(0, clip.start - voice.startTime) : 0)
     const duration = Math.min(voice.duration - lead, total - outStart)
     if (voice.take ? !(duration > 0) : duration < MIN_PLACED_SECONDS) continue
     const placement: VoicePlacement = {
@@ -133,8 +149,8 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
 }
 
 /** Recordings: one per release 1 clip, one per take. Pieces: every voice clip in the clip. */
-export function voiceLimitError(clip: Pick<Clip, 'start' | 'end'>, voiceClips: AlignedVoiceClip[], fps: number): string | null {
-  const inside = voiceClips.filter((voice) => inClip(clip, voice, fps))
+export function voiceLimitError(clip: Pick<Clip, 'start' | 'end'>, voiceClips: AlignedVoiceClip[], fps: number, timing?: VoiceTiming): string | null {
+  const inside = voiceClips.filter((voice) => inClip(clip, voice, fps) || leadIn(clip, voice, fps, timing) !== null)
   const takes = new Set(inside.filter((voice) => voice.take).map(voiceAudioKey))
   const recordings = takes.size + inside.filter((voice) => !voice.take).length
   if (recordings > MAX_VOICE_CLIPS_PER_CLIP) return `Too many voice clips in this clip (max ${MAX_VOICE_CLIPS_PER_CLIP})`

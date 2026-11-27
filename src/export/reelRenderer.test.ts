@@ -155,6 +155,14 @@ describe('renderReel', () => {
     ])
   })
 
+  it('starts every part with forceAudio when a take piece only runs on into a clip from before its in point', async () => {
+    const { api } = mockApi()
+    const d = deps()
+    const voiceClips = [{ id: 'p', startTime: 9, duration: 1.5, frozen: false, mime: 'audio/webm', take: { id: 'T', offset: 0 } }]
+    await renderReel({ ...baseOpts(), voiceClips }, d)
+    for (const call of api.clipEncodeStart.mock.calls) expect((call[0] as { forceAudio?: boolean }).forceAudio).toBe(true)
+  })
+
   it('leaves forceAudio off when no voice clip falls in the reel', async () => {
     const { api } = mockApi()
     const d = deps()

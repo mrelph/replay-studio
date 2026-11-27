@@ -134,12 +134,13 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
   if (limitError) return { success: false, error: limitError }
   const speedSteps = exportSpeedSteps(speedRegions, probe)
   const voiceClips = alignVoiceToCarriers(annotations, opts.voiceClips ?? [], probe.fps)
-  const voiceError = voiceLimitError(clip, voiceClips, probe.fps)
+  const freezes = withVoiceFreezes(annotations, voiceClips, probe.fps)
+  const voiceError = voiceLimitError(clip, voiceClips, probe.fps, { freezes, speedSteps })
   if (voiceError) return { success: false, error: voiceError }
 
-  const { segments, frameCount } = buildOutputTimeline(clip, withVoiceFreezes(annotations, voiceClips, probe.fps), fps, speedSteps, probe.fps)
+  const { segments, frameCount } = buildOutputTimeline(clip, freezes, fps, speedSteps, probe.fps)
   const voice = format === 'mp4' && voiceClips.length > 0
-    ? await buildVoiceMix(placeVoice(segments, clip, voiceClips, probe.fps), opts.voiceDuck ?? 'low')
+    ? await buildVoiceMix(placeVoice(segments, clip, voiceClips, probe.fps, { freezes, speedSteps }), opts.voiceDuck ?? 'low')
     : undefined
 
   if (signal.aborted) return { success: false, error: 'Cancelled' }
