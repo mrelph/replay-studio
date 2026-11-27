@@ -69,7 +69,7 @@ class FakeContext {
   createBuffer(channels: number, length: number, sampleRate: number) {
     return fakeBuffer(Array.from({ length: channels }, () => new Float32Array(length)), sampleRate)
   }
-  createMediaStreamSource = vi.fn(() => ({ connect: vi.fn() }))
+  createMediaStreamSource = vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() }))
   createMediaStreamDestination = vi.fn(() => ({ channelCount: 2, stream: { getTracks: () => [this.destTrack] } }))
   resume = vi.fn().mockResolvedValue(undefined)
 }
@@ -141,6 +141,21 @@ describe('startTakeRecorder', () => {
     expect(result?.blob.size).toBe(3)
     expect(micTrack.stop).toHaveBeenCalled()
     expect(ctx.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the microphone source node until stop, then disconnects it', async () => {
+    const { ctx, recorder } = await takeRecorder()
+    const source = ctx.createMediaStreamSource.mock.results[0].value
+    expect(source.connect).toHaveBeenCalled()
+    expect(source.disconnect).not.toHaveBeenCalled()
+    await recorder.stop()
+    expect(source.disconnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('disconnects the microphone source node on cancel', async () => {
+    const { ctx, recorder } = await takeRecorder()
+    recorder.cancel()
+    expect(ctx.createMediaStreamSource.mock.results[0].value.disconnect).toHaveBeenCalledTimes(1)
   })
 
   it('cancel stops the microphone and closes the context', async () => {

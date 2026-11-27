@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import VoiceLane, { VoiceClipDetails, VoiceDuckSelect } from './VoiceLane'
 import { useVoiceStore } from '@/stores/voiceStore'
 import { playVoiceClip, stopVoice } from '@/voice/voicePlayback'
+import { takeRunning } from '@/voice/takeRecording'
 import type { VoiceClip } from '@/types/voice'
 
 vi.mock('@/voice/voicePlayback', () => ({ playVoiceClip: vi.fn(), stopVoice: vi.fn() }))
+vi.mock('@/voice/takeRecording', () => ({ takeRunning: vi.fn(() => false) }))
 
 const playing: VoiceClip = { id: 'v1', startTime: 2, duration: 2.4, frozen: false, mime: 'audio/webm' }
 const frozen: VoiceClip = { id: 'v2', startTime: 8, duration: 3, frozen: true, mime: 'audio/webm' }
@@ -146,6 +148,32 @@ describe('VoiceLane', () => {
     useVoiceStore.setState({ clips: [playing], selectedId: 'v1' })
     await render()
     expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Delete'])
+  })
+
+  it('plays no preview on click or key while a take runs', async () => {
+    vi.mocked(takeRunning).mockReturnValue(true)
+    try {
+      useVoiceStore.setState({ clips: [playing] })
+      await render()
+      const bar = container.querySelector('[role="button"]') as HTMLElement
+      await act(async () => bar.click())
+      await act(async () => {
+        bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      expect(playVoiceClip).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(takeRunning).mockReturnValue(false)
+    }
+  })
+
+  it('plays a preview on Enter', async () => {
+    useVoiceStore.setState({ clips: [playing] })
+    await render()
+    const bar = container.querySelector('[role="button"]') as HTMLElement
+    await act(async () => {
+      bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(playVoiceClip).toHaveBeenCalledWith(playing)
   })
 
   it('sets the duck from the select', async () => {

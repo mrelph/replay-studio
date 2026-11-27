@@ -10,11 +10,16 @@ import { MAX_TAKE_SECONDS, newVoiceClipId } from '@/utils/voiceClips'
 import { canStartRecording, frozenStartTime, inAutoHold, openMicrophone, setTakeRunningProbe, voiceRecordingRunning } from './voiceRecording'
 import { decodeTakeAudio, startTakeRecorder, type TakeRecorder } from './takeAudio'
 import { buildTakePieces, playOutSeconds, type TakeStop } from './takePieces'
-import { effectiveHolds, type EffectiveHold } from './voicePlayback'
+import { effectiveHolds, stopVoice, type EffectiveHold } from './voicePlayback'
 import type { Annotation } from '@/stores/drawingStore'
 import type { VoiceClip } from '@/types/voice'
 
 export type TakeEndReason = 'user' | 'seek' | 'reverse' | 'speed' | 'video-end' | 'limit' | 'microphone'
+
+/** The recorder's audio ends a little before its clock: the take keeps recording this long after it ends, so a word in progress is not cut. */
+const TAIL_MS = 120
+/** A recorder that has not delivered its audio by then is given up as lost. */
+const STOP_TIMEOUT_MS = 5000
 
 const END_MESSAGES: Record<Exclude<TakeEndReason, 'user' | 'microphone'>, string> = {
   seek: 'Take saved: it stopped because the playhead jumped',
@@ -88,6 +93,11 @@ function attach(take: ActiveTake): () => void {
     take.open = { time: frozenStartTime(time, useVideoStore.getState().fps), arrivedAt }
     take.holdBeganAt = null
   }
+  // The coach ended the player's own hold on its frame by playing or stepping on: a stop from when the hold began.
+  const closeHold = (time: number, leftByPlay: boolean) => {
+    take.stops.push({ time: frozenStartTime(time, useVideoStore.getState().fps), arrivedAt: take.holdBeganAt ?? now(), leftAt: now(), leftByPlay })
+    take.holdBeganAt = null
+  }
   const closeStop = (leftByPlay: boolean) => {
     if (!take.open) return
     take.stops.push({ ...take.open, leftAt: now(), leftByPlay })
@@ -99,6 +109,8 @@ function attach(take: ActiveTake): () => void {
   }
 
   const onPlay = () => {
+    const { autoHold } = useVideoStore.getState()
+    if (autoHold && inAutoHold() && take.holdBeganAt !== null && !take.open) closeHold(autoHold.time, true)
     closeStop(true)
     take.holdBeganAt = null
   }
@@ -122,7 +134,15 @@ function attach(take: ActiveTake): () => void {
       end('seek')
       return
     }
-    if (autoHold && inAutoHold() && frame === frameIndexAt(autoHold.time, fps)) return
+    if (autoHold && inAutoHold()) {
+      const held = frameIndexAt(autoHold.time, fps)
+      if (frame === held) return
+      if (frame === held + 1) {
+        closeHold(autoHold.time, false)
+        openStop(video.currentTime, now())
+        return
+      }
+    }
     if (atOutPoint() || (isLooping && frame === frameIndexAt(inPoint ?? 0, fps))) end('video-end')
     else end('seek')
   }
@@ -138,6 +158,10 @@ function attach(take: ActiveTake): () => void {
     if (state.playbackRate !== previous.playbackRate) return end('speed')
     const holdActive = (hold: typeof state.autoHold) => hold !== null && hold.endedAt === null
     if (holdActive(state.autoHold) && !holdActive(previous.autoHold) && !take.open) take.holdBeganAt = now()
+    // Play during the hold, heard by the player first: it ends the hold with the video already playing.
+    if (holdActive(previous.autoHold) && state.autoHold?.endedAt != null && !video.paused && take.holdBeganAt !== null && !take.open) {
+      closeHold(previous.autoHold!.time, true)
+    }
     // Drawing, Freeze or a user pause on the held frame clears the hold with the video left paused: the coach stopped there.
     if (holdActive(previous.autoHold) && state.autoHold === null && video.paused && !take.open) {
       openStop(previous.autoHold!.time, take.holdBeganAt ?? now())
@@ -213,6 +237,8 @@ async function beginTake(): Promise<void> {
   take.detach = attach(take)
   active = take
   phase = 'running'
+  // Voice already sounding would be recorded by the microphone.
+  stopVoice()
   useTakeRecording.setState({ take: { startedAt: Date.now() } })
   // The microphone stopped before the take had its recorder.
   if (endedEarly) void endTake('microphone')
@@ -240,9 +266,14 @@ export async function endTake(reason: TakeEndReason = 'user'): Promise<void> {
   useTakeRecording.setState({ take: null })
 
   const generation = voiceGeneration()
+  await new Promise((resolve) => setTimeout(resolve, TAIL_MS))
+  if (mine !== session) {
+    take.recorder.cancel()
+    return
+  }
   let result: Awaited<ReturnType<TakeRecorder['stop']>> = null
   try {
-    result = await take.recorder.stop()
+    result = await stopWithin(take.recorder, STOP_TIMEOUT_MS)
   } catch {
     result = null
   }
@@ -285,6 +316,17 @@ export async function endTake(reason: TakeEndReason = 'user'): Promise<void> {
   } finally {
     phase = 'idle'
   }
+}
+
+function stopWithin(recorder: TakeRecorder, ms: number): ReturnType<TakeRecorder['stop']> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const lost = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      recorder.cancel()
+      resolve(null)
+    }, ms)
+  })
+  return Promise.race([recorder.stop(), lost]).finally(() => clearTimeout(timer))
 }
 
 export function cancelTake(): void {

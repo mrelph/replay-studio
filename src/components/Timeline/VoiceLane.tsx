@@ -4,6 +4,7 @@ import { useSpeedStore } from '@/stores/speedStore'
 import { useDrawingStore } from '@/stores/drawingStore'
 import { Button, Select } from '@/components/ui'
 import { playVoiceClip, stopVoice } from '@/voice/voicePlayback'
+import { takeRunning } from '@/voice/takeRecording'
 import { voiceHoldSeconds, takeRange } from '@/utils/voiceClips'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 
@@ -62,13 +63,13 @@ function VoiceBar({ clip, duration, selected }: { clip: VoiceClip; duration: num
       onClick={(e) => {
         e.stopPropagation()
         selectVoiceClip(clip.id)
-        playVoiceClip(clip)
+        if (!takeRunning()) playVoiceClip(clip)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           selectVoiceClip(clip.id)
-          playVoiceClip(clip)
+          if (!takeRunning()) playVoiceClip(clip)
         }
       }}
     >

@@ -26,10 +26,14 @@ export async function startTakeRecorder(
   const releaseMic = () => micTracks.forEach((track) => track.stop())
 
   let ctx: AudioContext | null = null
+  // Held for the recorder's life: an unreferenced source node can be collected and the recording go silent.
+  let micSource: MediaStreamAudioSourceNode | null = null
   let closed = false
   const closeContext = () => {
     if (closed || !ctx) return
     closed = true
+    micSource?.disconnect()
+    micSource = null
     ctx.close().catch(() => {})
   }
 
@@ -38,7 +42,8 @@ export async function startTakeRecorder(
     ctx = (deps.createContext ?? (() => new AudioContext()))()
     destination = ctx.createMediaStreamDestination()
     destination.channelCount = 1
-    ctx.createMediaStreamSource(mic).connect(destination)
+    micSource = ctx.createMediaStreamSource(mic)
+    micSource.connect(destination)
     resumeContext(ctx)
   } catch (err) {
     releaseMic()
