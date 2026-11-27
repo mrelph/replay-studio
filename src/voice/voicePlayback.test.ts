@@ -15,6 +15,8 @@ import {
   hasVoiceAhead,
   holdIdAt,
   playVoiceClip,
+  takeCarryPosition,
+  takeHoldSeconds,
   stopVoice,
   voiceCrossed,
   voiceFrameEnd,
@@ -540,7 +542,67 @@ describe('playVoiceClip with take pieces', () => {
     expect(ranges).toHaveLength(2)
   })
 
+  it('a frozen piece carries on its contiguous predecessor up to 0.6 s late, and restarts later than that', () => {
+    const p = piece('p', 'T', 3, 3, false, 2)
+    const g = piece('g', 'T', 6, 2, true, 5, 2)
+    useVoiceStore.setState({ clips: [p, g] })
+    playVoiceClip(p, undefined, 'play')
+    ranges[0].pos = 6.4
+    expect(takeCarryPosition(g)).toBe(6.4)
+    playVoiceClip(g, undefined, 'hold')
+    expect(ranges).toHaveLength(1)
+    expect(ranges[0].extend).toHaveBeenCalled()
+    stopVoice()
+    playVoiceClip(p, undefined, 'play')
+    ranges[1].pos = 6.7
+    expect(takeCarryPosition(g)).toBeNull()
+    playVoiceClip(g, undefined, 'hold')
+    expect(ranges[1].stop).toHaveBeenCalled()
+    expect(ranges[2]).toMatchObject({ offset: 6 })
+  })
+
+  it('a run that is not the frozen piece\'s predecessor carries on only within 0.25 s', () => {
+    const a = piece('a', 'T', 0, 8, false, 0)
+    const g = piece('g', 'T', 6, 2, true, 5, 2)
+    useVoiceStore.setState({ clips: [a, g] })
+    playVoiceClip(a, undefined, 'play')
+    ranges[0].pos = 6.4
+    playVoiceClip(g, undefined, 'hold')
+    expect(ranges[0].stop).toHaveBeenCalled()
+    expect(ranges).toHaveLength(2)
+  })
+
+  it('a piece followed by a frozen contiguous successor plays 0.6 s past its end', () => {
+    const p = piece('p', 'T', 3, 3, false, 2)
+    const g = piece('g', 'T', 6, 2, true, 5, 2)
+    useVoiceStore.setState({ clips: [p, g] })
+    playVoiceClip(p, undefined, 'play')
+    expect(ranges[0].duration).toBeCloseTo(3.6, 9)
+  })
+
+  it('a preview plays exactly the piece and leaves the playback run alone', () => {
+    const a = piece('a', 'T', 0, 3)
+    const b = piece('b', 'T', 3, 3)
+    useVoiceStore.setState({ clips: [a, b] })
+    playVoiceClip(a, undefined, 'play')
+    ranges[0].pos = 2.9
+    playVoiceClip(b)
+    expect(ranges[0].extend).not.toHaveBeenCalled()
+    expect(ranges[0].stop).not.toHaveBeenCalled()
+    expect(ranges[1]).toMatchObject({ offset: 3, duration: 3 })
+    playVoiceClip(a)
+    expect(ranges[1].stop).toHaveBeenCalled()
+    expect(ranges[2].duration).toBe(3)
+    // Playback never carries on a preview's source.
+    stopVoice('play')
+    ranges[2].pos = 2.9
+    playVoiceClip(b, undefined, 'play')
+    expect(ranges[2].extend).not.toHaveBeenCalled()
+    expect(ranges).toHaveLength(4)
+  })
+
   it('a piece of another take or a release 1 clip never extends a sounding source', () => {
+    const createObjectURL = URL.createObjectURL
     URL.createObjectURL = vi.fn(() => 'blob:voice')
     FakeAudio.made = []
     setVoicePlayerFactory((url) => new FakeAudio(url) as unknown as HTMLAudioElement)
@@ -554,6 +616,7 @@ describe('playVoiceClip with take pieces', () => {
     expect(ranges).toHaveLength(2)
     expect(FakeAudio.made).toHaveLength(1)
     setVoicePlayerFactory(null)
+    URL.createObjectURL = createObjectURL
   })
 
   it('a frozen piece on the hold channel carries on into the playing piece; stopping the hold then leaves it sounding', () => {
@@ -649,5 +712,17 @@ describe('playVoiceClip with take pieces', () => {
     ranges[0].onEnd?.()
     expect(video.volume).toBe(0.8)
     expect(writes.filter((w) => w === 0.8)).toHaveLength(1)
+  })
+})
+
+describe('takeHoldSeconds', () => {
+  it('shortens a hold by how late the carried sound is, lengthens it when early, clamps at 0', () => {
+    expect(takeHoldSeconds(3, 6, 6.4)).toBeCloseTo(2.6, 9)
+    expect(takeHoldSeconds(3, 6, 5.9)).toBeCloseTo(3.1, 9)
+    expect(takeHoldSeconds(0.3, 6, 6.5)).toBe(0)
+  })
+
+  it('a hold that starts a fresh source keeps its length', () => {
+    expect(takeHoldSeconds(3, 6, null)).toBe(3)
   })
 })

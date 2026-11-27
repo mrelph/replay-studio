@@ -9,7 +9,7 @@ import { previewHoldFor } from '@/utils/holdPreview'
 import { useSpeedPlayback } from '@/hooks/useSpeedPlayback'
 import { useVoiceStore } from '@/stores/voiceStore'
 import { DUCK_GAIN } from '@/utils/voiceClips'
-import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeSuccessor, voiceFrameEnd, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
+import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeCarryPosition, takeHoldSeconds, takeSuccessor, voiceFrameEnd, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
 import { playerHolds, takeRunning } from '@/voice/takeRecording'
 
@@ -168,7 +168,10 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       if (!video.paused) video.pause()
       heldRef.current = hold
       const voice = hold.voiceId ? useVoiceStore.getState().clips.find((c) => c.id === hold.voiceId) : undefined
+      // A take piece carrying on a sounding source holds for what is left of it, so picture and sound stay in step.
+      let seconds = hold.seconds
       if (voice && !takeRunning()) {
+        if (voice.take) seconds = takeHoldSeconds(hold.seconds, voice.take.offset, takeCarryPosition(voice))
         // onEnd can run before the stop function is returned, when there is no audio to play.
         let stop: (() => void) | null = null
         let ended = false
@@ -197,7 +200,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         Promise.resolve(video.play()).catch(() => {}).finally(() => {
           isFreezeResumeRef.current = false
         })
-      }, hold.seconds * 1000)
+      }, seconds * 1000)
     }
 
     const handleTimeUpdate = () => {

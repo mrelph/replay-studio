@@ -9,6 +9,8 @@ import { decodeTakeAudio, playTakeRange } from './takeAudio'
 
 /** How far apart a sounding take source and the next piece's offset may be for the source to carry on into it. */
 export const TAKE_SEAM_SECONDS = 0.25
+/** How late a hold may fire (timeupdate comes about every 0.25 s, plus resume drift) and its frozen piece still carry on its predecessor's source. */
+export const TAKE_HOLD_LATENESS_SECONDS = 0.6
 
 export interface EffectiveHold {
   id: string
@@ -217,6 +219,7 @@ interface TakeRun {
   position: () => number
   extend: (duration: number) => void
   owner: object
+  piece: VoiceClip
   ends: Set<() => void>
   entry: PlayingEntry
 }
@@ -231,7 +234,36 @@ export function takeSuccessor(clips: VoiceClip[], clip: VoiceClip): VoiceClip | 
   return clips.find((c) => c !== clip && c.take?.id === take.id && Math.abs(c.take.offset - end) < 1e-6)
 }
 
-/** Plays a clip on `channel`; returns a stop function. A clip without `take` plays its whole file. A take piece plays its range of the take recording, 0.25 s past its end when the store has its contiguous successor; a source of the same take sounding within 0.25 s of the piece's offset carries on into it instead of a new one starting. Starting a 'hold' or 'preview' clip stops the one already on that channel; 'play' clips overlap. `onEnd` runs once, when the clip's sound ends, fails or is stopped. */
+function contiguous(before: VoiceClip, after: VoiceClip): boolean {
+  return before.take !== undefined && after.take?.id === before.take.id && Math.abs(before.take.offset + before.duration - after.take.offset) < 1e-6
+}
+
+/** The playback run (not a preview) of `clip`'s take that would carry on into it: still before its scheduled end, within 0.25 s of the piece's offset, or for a frozen piece carrying on its contiguous predecessor anywhere in [offset − 0.25, offset + 0.6]. */
+function carryingRun(clip: VoiceClip): TakeRun | undefined {
+  const take = clip.take
+  if (!take) return undefined
+  const key = voiceAudioKey(clip)
+  return [...runs].find((r) => {
+    if (r.key !== key || r.entry.channel === 'preview') return false
+    const position = r.position()
+    // A source at its scheduled end has stopped, even before its ended event: it cannot carry on.
+    if (position >= r.to - 0.001) return false
+    const late = clip.frozen && contiguous(r.piece, clip) ? TAKE_HOLD_LATENESS_SECONDS : TAKE_SEAM_SECONDS
+    return position >= take.offset - TAKE_SEAM_SECONDS && position <= take.offset + late
+  })
+}
+
+/** Where the sounding source a frozen take piece would carry on stands now, or null when the piece would start its own. */
+export function takeCarryPosition(clip: VoiceClip): number | null {
+  return carryingRun(clip)?.position() ?? null
+}
+
+/** A take hold's length: a hold whose piece carries on a source at `position` absorbs how far the sound is ahead of (or behind) the piece's offset; a fresh source holds for `hold`. */
+export function takeHoldSeconds(hold: number, offset: number, position: number | null): number {
+  return position === null ? hold : Math.max(0, hold - (position - offset))
+}
+
+/** Plays a clip on `channel`; returns a stop function. A clip without `take` plays its whole file. A take piece plays its range of the take recording, past its end when the store has its contiguous successor (0.6 s before a frozen one, else 0.25 s); a source of the same take near the piece's offset carries on into it instead of a new one starting (carryingRun). A preview plays exactly the piece, beside playback. Starting a 'hold' or 'preview' clip stops the one already on that channel; 'play' clips overlap. `onEnd` runs once, when the clip's sound ends, fails or is stopped. */
 export function playVoiceClip(clip: VoiceClip, onEnd?: () => void, channel: VoiceChannel = 'preview'): () => void {
   return clip.take ? playTakePiece(clip, onEnd, channel) : playVoice(clip.id, onEnd, channel)
 }
@@ -239,16 +271,15 @@ export function playVoiceClip(clip: VoiceClip, onEnd?: () => void, channel: Voic
 function playTakePiece(clip: VoiceClip, onEnd: (() => void) | undefined, channel: VoiceChannel): () => void {
   const take = clip.take!
   const key = voiceAudioKey(clip)
-  const to = take.offset + clip.duration + (takeSuccessor(useVoiceStore.getState().clips, clip) ? TAKE_SEAM_SECONDS : 0)
-  // A source at its scheduled end has stopped, even before its ended event: it cannot carry on.
-  const run = [...runs].find((r) => {
-    const position = r.position()
-    return r.key === key && position < r.to - 0.001 && Math.abs(position - take.offset) <= TAKE_SEAM_SECONDS
-  })
+  const preview = channel === 'preview'
+  const successor = preview ? undefined : takeSuccessor(useVoiceStore.getState().clips, clip)
+  const grace = successor ? (successor.frozen ? TAKE_HOLD_LATENESS_SECONDS : TAKE_SEAM_SECONDS) : 0
+  const to = take.offset + clip.duration + grace
+  const run = preview ? undefined : carryingRun(clip)
   for (const entry of [...playing]) {
     if (entry === run?.entry) continue
-    // One recording never sounds twice at once; a hold or preview replaces its channel's clip.
-    const sameTake = [...runs].some((r) => r.entry === entry && r.key === key)
+    // One recording never sounds twice in playback; a hold or preview replaces its channel's clip.
+    const sameTake = !preview && entry.channel !== 'preview' && [...runs].some((r) => r.entry === entry && r.key === key)
     if (sameTake || (channel !== 'play' && entry.channel === channel)) entry.stop()
   }
   const owner = {}
@@ -264,6 +295,7 @@ function playTakePiece(clip: VoiceClip, onEnd: (() => void) | undefined, channel
       run.to = to
     }
     run.owner = owner
+    run.piece = clip
     run.entry.channel = channel
     run.ends.add(end)
     return pieceStop(run, owner, end)
@@ -275,6 +307,7 @@ function playTakePiece(clip: VoiceClip, onEnd: (() => void) | undefined, channel
     position: () => take.offset,
     extend: () => {},
     owner,
+    piece: clip,
     ends: new Set([end]),
     entry: { channel, stop: () => {} },
   }
