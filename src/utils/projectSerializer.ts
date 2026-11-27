@@ -86,9 +86,17 @@ export interface ProjectData {
   speedRegions?: SpeedRegion[]
   /** Added in project version 1.5; absent in older files. */
   voiceClips?: SerializedVoiceClip[]
+  /** Added in project version 1.6; absent in older files and in projects with no take. */
+  voiceRecordings?: SerializedRecording[]
 }
 
-export type SerializedVoiceClip = VoiceClip & { data: string }
+export type SerializedVoiceClip = VoiceClip & { data?: string }
+
+export interface SerializedRecording {
+  id: string
+  mime: string
+  data: string
+}
 
 /** Whether a project has anything worth saving: annotations, speed regions, clips or voice clips (counts). */
 export function hasProjectContent(counts: { annotations: number; speedRegions: number; clips: number; voiceClips: number }): boolean {
@@ -125,32 +133,73 @@ function base64ToBytes(data: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-export async function serializeVoiceClips(
+export async function serializeVoice(
   clips: VoiceClip[],
   getAudio: (id: string) => Blob | undefined = getVoiceAudio
-): Promise<SerializedVoiceClip[]> {
-  const result: SerializedVoiceClip[] = []
+): Promise<{ voiceClips: SerializedVoiceClip[]; voiceRecordings: SerializedRecording[] }> {
+  const voiceClips: SerializedVoiceClip[] = []
+  const voiceRecordings: SerializedRecording[] = []
+  const recordings = new Map<string, SerializedRecording | null>()
   for (const clip of clips) {
-    const blob = getAudio(clip.id)
-    if (!blob) continue
-    result.push({ ...clip, data: bytesToBase64(await readBlobBytes(blob)) })
+    if (!clip.take) {
+      const blob = getAudio(clip.id)
+      if (!blob) continue
+      voiceClips.push({ ...clip, data: bytesToBase64(await readBlobBytes(blob)) })
+      continue
+    }
+    if (!recordings.has(clip.take.id)) {
+      const blob = getAudio(clip.take.id)
+      recordings.set(
+        clip.take.id,
+        blob ? { id: clip.take.id, mime: clip.mime, data: bytesToBase64(await readBlobBytes(blob)) } : null
+      )
+    }
+    const recording = recordings.get(clip.take.id)
+    if (!recording) continue
+    if (!voiceRecordings.includes(recording)) voiceRecordings.push(recording)
+    voiceClips.push({ ...clip })
   }
-  return result
+  return { voiceClips, voiceRecordings }
 }
 
-export function restoreVoiceClips(entries: unknown): { clips: VoiceClip[]; audio: Map<string, Blob> } {
+export function restoreVoiceClips(
+  entries: unknown,
+  recordings?: unknown
+): { clips: VoiceClip[]; audio: Map<string, Blob> } {
   const clips: VoiceClip[] = []
   const audio = new Map<string, Blob>()
   if (!Array.isArray(entries)) return { clips, audio }
+  const recordingData = new Map<string, { mime: unknown; data: unknown }>()
+  if (Array.isArray(recordings)) {
+    for (const recording of recordings) {
+      if (!recording || typeof recording !== 'object') continue
+      const { id, mime, data } = recording as { id?: unknown; mime?: unknown; data?: unknown }
+      if (typeof id === 'string' && !recordingData.has(id)) recordingData.set(id, { mime, data })
+    }
+  }
+  const clipIds = new Set<string>()
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue
-    const { data } = entry as { data?: unknown }
     const [clip] = sanitizeVoiceClips([{ ...entry, data: undefined }])
-    if (!clip || audio.has(clip.id) || typeof data !== 'string' || data === '') continue
-    const bytes = base64ToBytes(data)
-    if (!bytes) continue
+    if (!clip || clipIds.has(clip.id)) continue
+    if (clip.take) {
+      const takeId = clip.take.id
+      if (!audio.has(takeId)) {
+        const recording = recordingData.get(takeId)
+        if (!recording || typeof recording.data !== 'string' || recording.data === '') continue
+        const bytes = base64ToBytes(recording.data)
+        if (!bytes) continue
+        audio.set(takeId, new Blob([bytes], { type: clip.mime }))
+      }
+    } else {
+      const { data } = entry as { data?: unknown }
+      if (audio.has(clip.id) || typeof data !== 'string' || data === '') continue
+      const bytes = base64ToBytes(data)
+      if (!bytes) continue
+      audio.set(clip.id, new Blob([bytes], { type: clip.mime }))
+    }
+    clipIds.add(clip.id)
     clips.push(clip)
-    audio.set(clip.id, new Blob([bytes], { type: clip.mime }))
   }
   return { clips, audio }
 }
@@ -251,12 +300,13 @@ export function serializeProject(
   projectName?: string,
   clips?: Clip[],
   speedRegions?: SpeedRegion[],
-  voice?: SerializedVoiceClip[]
+  voice?: SerializedVoiceClip[],
+  voiceRecordings?: SerializedRecording[]
 ): ProjectData {
   const now = new Date().toISOString()
 
   return {
-    version: '1.5',
+    version: '1.6',
     name: projectName || 'Untitled Project',
     createdAt: now,
     modifiedAt: now,
@@ -288,6 +338,7 @@ export function serializeProject(
     clips: (clips ?? []).map((clip) => ({ ...clip })),
     speedRegions: (speedRegions ?? []).map((region) => ({ ...region })),
     voiceClips: (voice ?? []).map((clip) => ({ ...clip })),
+    ...(voiceRecordings && voiceRecordings.length > 0 ? { voiceRecordings: voiceRecordings.map((recording) => ({ ...recording })) } : {}),
   }
 }
 
@@ -370,6 +421,7 @@ export function importProjectFromJSON(json: string): ProjectData {
     }
 
     if (data.voiceClips !== undefined && !Array.isArray(data.voiceClips)) data.voiceClips = []
+    if (data.voiceRecordings !== undefined && !Array.isArray(data.voiceRecordings)) data.voiceRecordings = []
 
     return data as ProjectData
   } catch (e) {

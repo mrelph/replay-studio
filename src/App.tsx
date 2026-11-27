@@ -29,7 +29,7 @@ import { cancelVoiceRecording } from './voice/voiceRecording'
 import { discardTake } from './voice/takeRecording'
 import { decodeTakes, stopVoice } from './voice/voicePlayback'
 import { clearTakeAudio } from './voice/takeAudio'
-import { serializeProject, exportProjectToJSON, importProjectFromJSON, deserializeFabricObject, hasProjectContent, serializeVoiceClips, restoreVoiceClips } from './utils/projectSerializer'
+import { serializeProject, exportProjectToJSON, importProjectFromJSON, deserializeFabricObject, hasProjectContent, serializeVoice, restoreVoiceClips } from './utils/projectSerializer'
 import type { ProjectData } from './utils/projectSerializer'
 import type { Annotation } from './stores/drawingStore'
 import { ToolRegistry as _ToolRegistry } from './plugins/ToolRegistry'
@@ -213,8 +213,8 @@ function App() {
         actualVideoPath = await window.electronAPI.resolveVideoPath(videoSrc)
       }
 
-      const voice = await serializeVoiceClips(useVoiceStore.getState().clips)
-      const project = serializeProject(useDrawingStore.getState().annotations, actualVideoPath, inPoint, outPoint, undefined, clips, useSpeedStore.getState().regions, voice)
+      const voice = await serializeVoice(useVoiceStore.getState().clips)
+      const project = serializeProject(useDrawingStore.getState().annotations, actualVideoPath, inPoint, outPoint, undefined, clips, useSpeedStore.getState().regions, voice.voiceClips, voice.voiceRecordings)
       const json = exportProjectToJSON(project)
 
       const result = await window.electronAPI.writeFile(filePath, json)
@@ -340,7 +340,7 @@ function App() {
       setOutPoint(project.outPoint ?? null)
       setClips(project.clips ?? [])
       useSpeedStore.getState().replaceAll(project.speedRegions ?? [])
-      const voice = restoreVoiceClips(project.voiceClips)
+      const voice = restoreVoiceClips(project.voiceClips, project.voiceRecordings)
       stopVoice()
       cancelVoiceRecording()
       discardTake()

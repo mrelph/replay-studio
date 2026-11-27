@@ -6,7 +6,7 @@ import {
   deserializeFabricObject,
   serializeProject,
   hasProjectContent,
-  serializeVoiceClips,
+  serializeVoice,
   restoreVoiceClips,
   type ProjectData,
   type SerializedAnnotation,
@@ -18,6 +18,7 @@ import { buildZone } from '@/components/Canvas/tools/zoneTool'
 import { calloutParts } from './calloutGeometry'
 import { surfaceParts } from './surfaceShape'
 import type { Clip } from '@/types/clip'
+import type { VoiceClip } from '@/types/voice'
 import { CLIP_COLORS } from '@/stores/clipStore'
 
 // Import fabric the same way the app does (see src/components/Canvas/DrawingCanvas.tsx).
@@ -167,7 +168,7 @@ describe('clips round-trip and validation', () => {
     const clips = [makeClip()]
     const project = serializeProject([], '/videos/test.mp4', null, null, 'Test', clips)
 
-    expect(project.version).toBe('1.5')
+    expect(project.version).toBe('1.6')
     expect(project.clips).toEqual(clips)
     // Deep copy: mutating the input must not reach the serialized project.
     clips[0].name = 'Mutated'
@@ -177,7 +178,7 @@ describe('clips round-trip and validation', () => {
   it('round-trips speed regions and loads files without them', () => {
     const speedRegions = [{ id: 'a', start: 2, end: 4, speed: 0.5 }, { id: 'b', start: 6, end: 8, speed: 2 }]
     const project = serializeProject([], '/videos/test.mp4', null, null, 'Test', [], speedRegions)
-    expect(project.version).toBe('1.5')
+    expect(project.version).toBe('1.6')
     expect(importProjectFromJSON(exportProjectToJSON(project)).speedRegions).toEqual(speedRegions)
 
     const old = JSON.stringify({ version: '1.2', annotations: [], clips: [] })
@@ -562,7 +563,7 @@ describe('hasProjectContent', () => {
   })
 })
 
-describe('voice clips in the project file (1.5)', () => {
+describe('voice clips in the project file (1.5 and 1.6)', () => {
   const clipA = { id: 'v1', startTime: 1, duration: 2, frozen: true, mime: 'audio/webm' }
   const clipB = { id: 'v2', startTime: 5, duration: 3, frozen: false, mime: 'audio/webm' }
   const bytesA = Uint8Array.from({ length: 70000 }, (_, i) => i % 251)
@@ -579,9 +580,10 @@ describe('voice clips in the project file (1.5)', () => {
     })
 
   it('round-trips two clips with identical bytes', async () => {
-    const voice = await serializeVoiceClips([clipA, clipB], (id) => audio.get(id))
-    const project = serializeProject([], '/v.mp4', null, null, 'T', [], [], voice)
-    expect(project.version).toBe('1.5')
+    const voice = await serializeVoice([clipA, clipB], (id) => audio.get(id))
+    const project = serializeProject([], '/v.mp4', null, null, 'T', [], [], voice.voiceClips, voice.voiceRecordings)
+    expect(project.version).toBe('1.6')
+    expect(project).not.toHaveProperty('voiceRecordings')
     const loaded = importProjectFromJSON(exportProjectToJSON(project))
     const restored = restoreVoiceClips(loaded.voiceClips)
     expect(restored.clips).toEqual([clipA, clipB])
@@ -591,8 +593,8 @@ describe('voice clips in the project file (1.5)', () => {
   })
 
   it('leaves out clips without audio', async () => {
-    const voice = await serializeVoiceClips([clipA, clipB], (id) => (id === 'v2' ? audio.get(id) : undefined))
-    expect(voice.map((c) => c.id)).toEqual(['v2'])
+    const voice = await serializeVoice([clipA, clipB], (id) => (id === 'v2' ? audio.get(id) : undefined))
+    expect(voice.voiceClips.map((c) => c.id)).toEqual(['v2'])
   })
 
   it('restores a 1.4 file to no voice clips', () => {
@@ -619,6 +621,91 @@ describe('voice clips in the project file (1.5)', () => {
     ])
     expect(restored.clips.map((c) => c.id)).toEqual(['v2'])
     expect([...restored.audio.keys()]).toEqual(['v2'])
+  })
+})
+
+describe('take recordings in the project file (1.6)', () => {
+  const mime = 'audio/webm'
+  const release1: VoiceClip = { id: 'r1', startTime: 1, duration: 2, frozen: false, mime }
+  const piece = (id: string, takeId: string, offset: number, duration: number, startTime = 0): VoiceClip => ({
+    id, startTime, duration, frozen: false, mime, take: { id: takeId, offset },
+  })
+  const pieces = [piece('p1', 'T', 0, 3, 4), piece('p2', 'T', 3, 3, 10), piece('p3', 'T', 6, 3, 20)]
+  const bytesR = Uint8Array.from([9, 8, 7])
+  const bytesT = Uint8Array.from({ length: 50000 }, (_, i) => (i * 7) % 256)
+  const store = new Map<string, Blob>([
+    ['r1', new Blob([bytesR], { type: mime })],
+    ['T', new Blob([bytesT], { type: mime })],
+  ])
+  const readBytes = (blob: Blob) =>
+    new Promise<number[]>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(Array.from(new Uint8Array(reader.result as ArrayBuffer)))
+      reader.readAsArrayBuffer(blob)
+    })
+  const saveAndLoad = async (clips: VoiceClip[], getAudio: (id: string) => Blob | undefined = (id) => store.get(id)) => {
+    const voice = await serializeVoice(clips, getAudio)
+    const project = serializeProject([], '/v.mp4', null, null, 'T', [], [], voice.voiceClips, voice.voiceRecordings)
+    return { voice, project, loaded: importProjectFromJSON(exportProjectToJSON(project)) }
+  }
+
+  it('stores a take once and round-trips a release 1 clip and a three-piece take', async () => {
+    const { voice, project, loaded } = await saveAndLoad([release1, ...pieces])
+    expect(project.version).toBe('1.6')
+    expect(project.voiceRecordings).toHaveLength(1)
+    expect(project.voiceRecordings?.[0]).toMatchObject({ id: 'T', mime })
+    expect(voice.voiceClips.filter((c) => c.take).every((c) => !('data' in c))).toBe(true)
+    expect(voice.voiceClips.find((c) => c.id === 'r1')?.data).toEqual(expect.any(String))
+    const restored = restoreVoiceClips(loaded.voiceClips, loaded.voiceRecordings)
+    expect(restored.clips).toEqual([release1, ...pieces])
+    expect([...restored.audio.keys()].sort()).toEqual(['T', 'r1'])
+    expect(await readBytes(restored.audio.get('T') as Blob)).toEqual(Array.from(bytesT))
+    expect(await readBytes(restored.audio.get('r1') as Blob)).toEqual(Array.from(bytesR))
+  })
+
+  it('writes no voiceRecordings key when no clip is a take piece', async () => {
+    const { project } = await saveAndLoad([release1])
+    expect(project.version).toBe('1.6')
+    expect(project).not.toHaveProperty('voiceRecordings')
+  })
+
+  it('loads a 1.5 file with inline data and no recordings unchanged', async () => {
+    const file = JSON.stringify({
+      version: '1.5', annotations: [], voiceClips: [{ ...release1, data: 'AAEC' }],
+    })
+    const loaded = importProjectFromJSON(file)
+    const restored = restoreVoiceClips(loaded.voiceClips, loaded.voiceRecordings)
+    expect(restored.clips).toEqual([release1])
+    expect(await readBytes(restored.audio.get('r1') as Blob)).toEqual([0, 1, 2])
+  })
+
+  it('skips pieces whose recording is missing or corrupt and keeps everything else', async () => {
+    const { loaded } = await saveAndLoad([release1, ...pieces, piece('q1', 'U', 0, 2, 30)], (id) => (id === 'U' ? new Blob([new Uint8Array([1, 2])]) : store.get(id)))
+    const voiceClips = [...(loaded.voiceClips ?? []), { ...piece('m1', 'MISSING', 0, 1, 40) }]
+    const recordings = (loaded.voiceRecordings ?? []).map((r) => (r.id === 'U' ? { ...r, data: '!!not base64!!' } : r))
+    const restored = restoreVoiceClips(voiceClips, recordings)
+    expect(restored.clips.map((c) => c.id)).toEqual(['r1', 'p1', 'p2', 'p3'])
+    expect([...restored.audio.keys()].sort()).toEqual(['T', 'r1'])
+    expect(restoreVoiceClips(voiceClips, 'junk').clips.map((c) => c.id)).toEqual(['r1'])
+    expect(importProjectFromJSON(JSON.stringify({ version: '1.6', annotations: [], voiceRecordings: 'x' })).voiceRecordings).toEqual([])
+  })
+
+  it('does not restore a recording no piece uses, and keeps pieces of any length', async () => {
+    const short = piece('s', 'T', 0, 0.04, 1)
+    const long = piece('l', 'T', 0.04, 500, 2)
+    const { loaded } = await saveAndLoad([short, long])
+    const withExtra = [...(loaded.voiceRecordings ?? []), { id: 'UNUSED', mime, data: 'AAEC' }]
+    const restored = restoreVoiceClips(loaded.voiceClips, withExtra)
+    expect(restored.clips.map((c) => c.id)).toEqual(['s', 'l'])
+    expect([...restored.audio.keys()]).toEqual(['T'])
+  })
+
+  it('writes only recordings a current clip uses', async () => {
+    const { voice } = await saveAndLoad([release1])
+    expect(voice.voiceRecordings).toEqual([])
+    const only = await saveAndLoad([pieces[1]])
+    expect(only.voice.voiceRecordings.map((r) => r.id)).toEqual(['T'])
+    expect(only.voice.voiceClips).toHaveLength(1)
   })
 })
 
