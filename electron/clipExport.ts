@@ -354,8 +354,9 @@ export interface BuildClipEncodeFilterGraphInput {
   magnifiers: MagnifierOp[]
   /** Voice recordings (files in the job's temp dir) mixed over the audio; see electron/voiceMix.ts. */
   voice?: {
+    /** One file per recording; tracks point at them by index. */
     paths: string[]
-    tracks: { outStart: number; duration: number }[]
+    tracks: { recording: number; offset: number; outStart: number; duration: number; exact: boolean }[]
     duckWindows: { start: number; end: number }[]
     duckGain: number
   }
@@ -514,7 +515,8 @@ export function buildClipEncodeFilterGraph(input: BuildClipEncodeFilterGraphInpu
       const firstVoiceInput = overlayConcatListPath ? 2 : 1
       filterParts.push(
         ...voiceFilterParts('abase', 'aout', {
-          tracks: voice.tracks.map((track, k) => ({ inputIndex: firstVoiceInput + k, ...track })),
+          recordingInputs: voice.paths.map((_, r) => firstVoiceInput + r),
+          tracks: voice.tracks,
           duckWindows: voice.duckWindows,
           duckGain: voice.duckGain,
           totalDuration: frameCount / fps,
@@ -759,16 +761,16 @@ export async function startClipEncodeJob(
 
   let voice: EncodeJob['voice']
   if (options.voice) {
-    const paths = options.voice.tracks.map((_, n) => path.join(tmpDir, `voice-${n}.webm`))
+    const paths = options.voice.recordings.map((_, n) => path.join(tmpDir, `voice-${n}.webm`))
     try {
-      await Promise.all(options.voice.tracks.map((track, n) => fsp.writeFile(paths[n], track.data)))
+      await Promise.all(options.voice.recordings.map((data, n) => fsp.writeFile(paths[n], data)))
     } catch (err) {
       await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
       return { ok: false, error: err instanceof Error ? err.message : 'Could not write the voice audio' }
     }
     voice = {
       paths,
-      tracks: options.voice.tracks.map(({ outStart, duration }) => ({ outStart, duration })),
+      tracks: options.voice.tracks.map(({ recording, offset, outStart, duration, exact }) => ({ recording, offset, outStart, duration, exact })),
       duckWindows: options.voice.duckWindows.map(({ start, end }) => ({ start, end })),
       duckGain: options.voice.duckGain,
     }

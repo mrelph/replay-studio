@@ -689,8 +689,9 @@ describe('validateClipEncodeOptions', () => {
   })
 
   it('refuses voice that starts after the end of the output', () => {
-    const track = (outStart: number) => ({ data: new Uint8Array([1]), outStart, duration: 1 })
+    const track = (outStart: number) => ({ recording: 0, offset: 0, outStart, duration: 1, exact: false })
     const voice = (outStart: number, windowStart: number) => ({
+      recordings: [new Uint8Array([1])],
       tracks: [track(outStart)],
       duckWindows: [{ start: windowStart, end: windowStart + 1 }],
       duckGain: 0.25,
@@ -1296,7 +1297,7 @@ describe('voice temp files', () => {
     const before = replayDirs()
     const started = await startClipEncodeJob({
       ...validOptions(),
-      voice: { tracks: [{ data: new Uint8Array([1, 2, 3]), outStart: 0, duration: 1 }], duckWindows: [], duckGain: 0.25 },
+      voice: { recordings: [new Uint8Array([1, 2, 3])], tracks: [{ recording: 0, offset: 0, outStart: 0, duration: 1, exact: false }], duckWindows: [], duckGain: 0.25 },
     }, true)
     expect(started.ok).toBe(true)
     if (!started.ok) return
@@ -1306,6 +1307,24 @@ describe('voice temp files', () => {
     expect(fs.readdirSync(dir)).toContain('voice-0.webm')
     await cancelClipEncodeJob(started.jobId)
     expect(fs.existsSync(dir)).toBe(false)
+  })
+
+  it('writes one temp file per recording, however many tracks use it', async () => {
+    const replayDirs = () => new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('replay-clip-')))
+    const before = replayDirs()
+    const run = (recording: number, offset: number, outStart: number) => ({ recording, offset, outStart, duration: 0.5, exact: true })
+    const started = await startClipEncodeJob({
+      ...validOptions(),
+      voice: { recordings: [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])], tracks: [run(0, 0, 0), run(1, 0, 0.5), run(0, 1, 1.5)], duckWindows: [], duckGain: 0.25 },
+    }, true)
+    expect(started.ok).toBe(true)
+    if (!started.ok) return
+    const created = Array.from(replayDirs()).filter((name) => !before.has(name))
+    const dir = path.join(os.tmpdir(), created[0])
+    expect(fs.readdirSync(dir).filter((name) => name.startsWith('voice-')).sort()).toEqual(['voice-0.webm', 'voice-1.webm'])
+    expect(Array.from(fs.readFileSync(path.join(dir, 'voice-0.webm')))).toEqual([1, 2, 3])
+    expect(Array.from(fs.readFileSync(path.join(dir, 'voice-1.webm')))).toEqual([4, 5])
+    await cancelClipEncodeJob(started.jobId)
   })
 })
 

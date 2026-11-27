@@ -78,10 +78,14 @@ describe('duckVolumeExpr', () => {
   })
 })
 
+const r1 = (recording: number, outStart: number, duration: number) => ({ recording, offset: 0, outStart, duration, exact: false })
+const run = (recording: number, offset: number, outStart: number, duration: number) => ({ recording, offset, outStart, duration, exact: true })
+
 describe('voiceFilterParts', () => {
   it('ducks the base, delays each track in ms and mixes without normalizing', () => {
     const parts = voiceFilterParts('abase', 'aout', {
-      tracks: [{ inputIndex: 2, outStart: 2, duration: 1 }, { inputIndex: 3, outStart: 4.5, duration: 0.8 }],
+      recordingInputs: [2, 3],
+      tracks: [r1(0, 2, 1), r1(1, 4.5, 0.8)],
       duckWindows: [{ start: 2, end: 3 }],
       duckGain: 0.25,
       totalDuration: 6,
@@ -95,43 +99,102 @@ describe('voiceFilterParts', () => {
 
   it('leaves the base alone with no duck windows', () => {
     const parts = voiceFilterParts('abase', 'aout', {
-      tracks: [{ inputIndex: 1, outStart: 0, duration: 1 }], duckWindows: [], duckGain: 0.25, totalDuration: 6,
+      recordingInputs: [1], tracks: [r1(0, 0, 1)], duckWindows: [], duckGain: 0.25, totalDuration: 6,
     })
     expect(parts).toHaveLength(2)
     expect(parts[1]).toBe('[abase][voice0]amix=inputs=2:normalize=0:duration=first[aout]')
   })
+
+  it('cuts and places an exact track to the sample, with short fades', () => {
+    const parts = voiceFilterParts('abase', 'aout', {
+      recordingInputs: [2], tracks: [run(0, 1.25, 2.5, 3)], duckWindows: [], duckGain: 0.25, totalDuration: 10,
+    })
+    expect(parts[0]).toBe(
+      '[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=start_sample=60000:end_sample=204000,' +
+        'asetpts=PTS-STARTPTS,afade=t=in:d=0.005,afade=t=out:st=2.995:d=0.005,adelay=delays=120000S:all=1[voice0]'
+    )
+  })
+
+  it('rounds sample positions and cuts an exact track at the output end', () => {
+    const parts = voiceFilterParts('abase', 'aout', {
+      recordingInputs: [1], tracks: [run(0, 0.10001, 9.00001, 3)], duckWindows: [], duckGain: 0.25, totalDuration: 10,
+    })
+    expect(parts[0]).toContain('atrim=start_sample=4800:end_sample=52800,')
+    expect(parts[0]).toContain('afade=t=out:st=0.99499:d=0.005,adelay=delays=432000S:all=1')
+  })
+
+  it('splits a recording used by two tracks and reads one used once directly', () => {
+    const parts = voiceFilterParts('abase', 'aout', {
+      recordingInputs: [2, 3],
+      tracks: [run(0, 0, 0, 2), r1(1, 1, 1), run(0, 3, 4, 1)],
+      duckWindows: [],
+      duckGain: 0.25,
+      totalDuration: 10,
+    })
+    expect(parts.filter((p) => p.includes('asplit'))).toEqual(['[2:a]asplit=2[vrec0_0][vrec0_1]'])
+    expect(parts.find((p) => p.endsWith('[voice0]'))).toMatch(/^\[vrec0_0\]aresample/)
+    expect(parts.find((p) => p.endsWith('[voice1]'))).toMatch(/^\[3:a\]aresample/)
+    expect(parts.find((p) => p.endsWith('[voice2]'))).toMatch(/^\[vrec0_1\]aresample/)
+    expect(parts[parts.length - 1]).toBe('[abase][voice0][voice1][voice2]amix=inputs=4:normalize=0:duration=first[aout]')
+  })
 })
 
 describe('validateVoiceMix', () => {
-  const track = (data: Uint8Array = new Uint8Array([1]), outStart = 0, duration = 1) => ({ data, outStart, duration })
-  const mix = (over: Partial<Record<string, unknown>> = {}) => ({ tracks: [track()], duckWindows: [], duckGain: 0.25, ...over })
+  const track = (outStart = 0, duration = 1, recording = 0, offset = 0, exact = false) => ({ recording, offset, outStart, duration, exact })
+  const one = new Uint8Array([1])
+  const mix = (over: Partial<Record<string, unknown>> = {}) => ({ recordings: [one], tracks: [track()], duckWindows: [], duckGain: 0.25, ...over })
 
   it('accepts Uint8Array and Buffer data', () => {
     expect(validateVoiceMix(mix())).toBeNull()
-    expect(validateVoiceMix(mix({ tracks: [track(Buffer.from([1, 2]))] }))).toBeNull()
+    expect(validateVoiceMix(mix({ recordings: [Buffer.from([1, 2])] }))).toBeNull()
   })
 
   it('refuses bad shapes and numbers', () => {
     expect(validateVoiceMix(null)).not.toBeNull()
     expect(validateVoiceMix(mix({ tracks: [] }))).not.toBeNull()
-    expect(validateVoiceMix(mix({ tracks: [{ data: [1], outStart: 0, duration: 1 }] }))).not.toBeNull()
-    expect(validateVoiceMix(mix({ tracks: [track(undefined, -1)] }))).not.toBeNull()
-    expect(validateVoiceMix(mix({ tracks: [track(undefined, 0, Number.NaN)] }))).not.toBeNull()
-    expect(validateVoiceMix(mix({ tracks: [track(undefined, 0, 0)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ recordings: [] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ recordings: [[1]] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ recordings: [new Uint8Array(0)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(-1)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, Number.NaN)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 0)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [{ ...track(), exact: 'yes' }] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ duckWindows: [{ start: 3, end: 2 }] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ duckGain: 1.5 }))).not.toBeNull()
     expect(validateVoiceMix(mix({ duckGain: Number.POSITIVE_INFINITY }))).not.toBeNull()
   })
 
-  it('allows 40 tracks and refuses 41', () => {
-    expect(validateVoiceMix(mix({ tracks: Array.from({ length: 40 }, () => track()) }))).toBeNull()
-    expect(validateVoiceMix(mix({ tracks: Array.from({ length: 41 }, () => track()) }))).toMatch(/max 40/)
+  it('refuses a track whose recording is not an index into recordings', () => {
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 1)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, -1)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0.5)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [{ ...track(), recording: '0' }] }))).not.toBeNull()
   })
 
-  it('refuses more than 64 MB of audio in total', () => {
+  it('refuses a negative or non-finite offset', () => {
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, -0.1, true)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, Number.POSITIVE_INFINITY, true)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, 2.5, true)] }))).toBeNull()
+  })
+
+  it('allows 40 recordings with 400 tracks and refuses 41 recordings or 401 tracks', () => {
+    const recordings = (n: number) => Array.from({ length: n }, () => one)
+    const tracks = (n: number, r: number) => Array.from({ length: n }, (_, i) => track(0, 1, i % r))
+    expect(validateVoiceMix(mix({ recordings: recordings(40), tracks: tracks(400, 40) }))).toBeNull()
+    expect(validateVoiceMix(mix({ recordings: recordings(41), tracks: tracks(41, 41) }))).toMatch(/max 40/)
+    expect(validateVoiceMix(mix({ recordings: recordings(40), tracks: tracks(401, 40) }))).toMatch(/max 400/)
+  })
+
+  it('allows 400 duck windows and refuses 401', () => {
+    const windows = (n: number) => Array.from({ length: n }, (_, i) => ({ start: i, end: i + 0.5 }))
+    expect(validateVoiceMix(mix({ duckWindows: windows(400) }))).toBeNull()
+    expect(validateVoiceMix(mix({ duckWindows: windows(401) }))).not.toBeNull()
+  })
+
+  it('refuses more than 64 MB of audio summed over the recordings', () => {
     const half = new Uint8Array(MAX_VOICE_BYTES / 2)
-    expect(validateVoiceMix(mix({ tracks: [track(half), track(half)] }))).toBeNull()
-    expect(validateVoiceMix(mix({ tracks: [track(half), track(half), track()] }))).toMatch(/64 MB/)
+    expect(validateVoiceMix(mix({ recordings: [half, half], tracks: [track(0, 1, 0), track(0, 1, 1)] }))).toBeNull()
+    expect(validateVoiceMix(mix({ recordings: [half, half, one], tracks: [track(0, 1, 0)] }))).toMatch(/64 MB/)
   })
 
   it('is applied by validateClipEncodeOptions, and voice is refused for GIF', () => {
@@ -157,7 +220,7 @@ describe('buildClipEncodeFilterGraph with voice', () => {
   }
   const voice = {
     paths: ['/tmp/job/voice-0.webm', '/tmp/job/voice-1.webm'],
-    tracks: [{ outStart: 1, duration: 1 }, { outStart: 2.25, duration: 0.5 }],
+    tracks: [r1(0, 1, 1), r1(1, 2.25, 0.5)],
     duckWindows: [{ start: 1, end: 2 }],
     duckGain: 0.25,
   }
@@ -175,6 +238,14 @@ describe('buildClipEncodeFilterGraph with voice', () => {
     expect(filter).toContain('adelay=delays=2250:all=1')
     expect(filter).toContain('amix=inputs=3:normalize=0:duration=first[aout]')
     expect(args.slice(args.indexOf('-map'), args.indexOf('-map') + 4)).toEqual(['-map', '[vout]', '-map', '[aout]'])
+  })
+
+  it('passes a recording used by two tracks once', () => {
+    const take = { ...voice, paths: ['/tmp/job/voice-0.webm'], tracks: [run(0, 0, 0, 1), run(0, 2, 2, 1)] }
+    const args = buildClipEncodeFilterGraph({ ...base, hasAudio: true, voice: take })
+    expect(args.filter((arg) => arg === '/tmp/job/voice-0.webm')).toHaveLength(1)
+    expect(filterOf(args)).toContain('[1:a]asplit=2[vrec0_0][vrec0_1]')
+    expect(filterOf(args)).toContain('amix=inputs=3:normalize=0:duration=first[aout]')
   })
 
   it('numbers voice inputs from 1 without an overlay', () => {
@@ -314,7 +385,8 @@ describeIfFfmpeg('voice mixed by real ffmpeg', () => {
   }
 
   const voiceMix = (outStart: number, duck: boolean): VoiceMix => ({
-    tracks: [{ data: fs.readFileSync(voiceFile), outStart, duration: 1 }],
+    recordings: [fs.readFileSync(voiceFile)],
+    tracks: [{ recording: 0, offset: 0, outStart, duration: 1, exact: false }],
     duckWindows: duck ? [{ start: outStart, end: outStart + 1 }] : [],
     duckGain: 0.25,
   })
@@ -344,6 +416,24 @@ describeIfFfmpeg('voice mixed by real ffmpeg', () => {
     for (const [t, a] of scan(pcm, 440)) {
       if (t >= 2.1 && t + WINDOW <= 3.9) expect(a, `440 Hz during the hold at ${t.toFixed(2)} s`).toBeLessThan(0.005)
     }
+  }, 60_000)
+
+  it('(d) plays two exact runs of one recording, each only where placed', async () => {
+    ready()
+    const mix: VoiceMix = {
+      recordings: [fs.readFileSync(voiceFile)],
+      tracks: [{ recording: 0, offset: 0, outStart: 1, duration: 0.5, exact: true }, { recording: 0, offset: 0.5, outStart: 3.5, duration: 0.5, exact: true }],
+      duckWindows: [{ start: 1, end: 1.5 }, { start: 3.5, end: 4 }],
+      duckGain: 0.25,
+    }
+    const pcm = await encode('take-runs', silentSource, [{ kind: 'play', srcStart: 0, srcEnd: 6 }], mix, 6 * FPS)
+    const windows = scan(pcm, 1000)
+    const at = (t: number) => windows.find(([start]) => Math.abs(start - t) < 1e-6)![1]
+    const peak = Math.max(...windows.map(([, a]) => a))
+    expect(peak).toBeGreaterThan(0.02)
+    expect(at(1.1)).toBeGreaterThan(peak * 0.5)
+    expect(at(3.6)).toBeGreaterThan(peak * 0.5)
+    for (const t of [0.4, 2, 2.9, 4.5, 5.5]) expect(at(t), `1000 Hz at ${t} s`).toBeLessThan(peak * 0.05)
   }, 60_000)
 
   it('(c) gives a source with no audio an audio stream carrying the voice', async () => {

@@ -1,16 +1,24 @@
 import type { Clip, OutputSegment, VoiceMix, VoiceTrack } from '@/types/clip'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 import { frameIndexAt } from '@/utils/frames'
-import { DUCK_GAIN } from '@/utils/voiceClips'
+import { DUCK_GAIN, voiceAudioKey, voiceHoldSeconds } from '@/utils/voiceClips'
 import { getVoiceAudio } from '@/voice/voiceAudio'
 import { frozenVoiceInside, segmentOutputDuration, type FreezeAnnotationLike } from './outputTimeline'
 
 export const MAX_VOICE_CLIPS_PER_CLIP = 40
+export const MAX_VOICE_PIECES_PER_CLIP = 400
 const MIN_PLACED_SECONDS = 0.05
 const MERGE_GAP_SECONDS = 0.3
+const JOIN_OFFSET_EPSILON = 1e-6
+const JOIN_OUT_EPSILON = 1e-5
 
 export interface VoicePlacement {
   id: string
+  /** voiceAudioKey: the recording this placement plays from. */
+  key: string
+  /** Seconds into the recording; 0 for release 1 clips. */
+  offset: number
+  take: boolean
   outStart: number
   duration: number
   duck: boolean
@@ -44,20 +52,21 @@ export function withVoiceFreezes(annotations: CarrierLike[], voiceClips: VoiceCl
     .filter((clip) => clip.frozen)
     .map((clip) => ({
       startTime: clip.startTime,
-      freezeDuration: Math.max(clip.duration, clip.carrierFreeze ?? 0),
+      freezeDuration: Math.max(voiceHoldSeconds(clip), clip.carrierFreeze ?? 0),
       frameFps: fps,
       aligned: clip.carrierFreeze !== undefined,
     }))
   return [...annotations, ...voice]
 }
 
-/** Frozen clips: frozenVoiceInside, the rule buildOutputTimeline uses for their holds. Playing clips: startTime in [clip.start, clip.end). */
+/** Frozen clips: frozenVoiceInside, the rule buildOutputTimeline uses for their holds. Playing clips: startTime in [clip.start, clip.end); a playing take piece also on the in-point's own frame, where its frozen piece is held. */
 function inClip(clip: Pick<Clip, 'start' | 'end'>, voice: AlignedVoiceClip, fps: number): boolean {
   if (voice.frozen) return frozenVoiceInside(clip, voice.startTime, fps, voice.carrierFreeze !== undefined)
+  if (voice.take && frameIndexAt(voice.startTime, fps) === frameIndexAt(clip.start, fps) && voice.startTime < clip.end) return true
   return voice.startTime >= clip.start && voice.startTime < clip.end
 }
 
-/** Places clips inside the clip (inClip) on the output timeline. Frozen: the output start of the hold segment whose srcTime is on the clip's frame. Playing: output time of its source time (through play segments' speed). duration is cut at the output's end; a clip left with < 0.05 s is dropped. duck is true for playing clips. */
+/** Places clips inside the clip (inClip) on the output timeline. Frozen: the output start of the hold segment whose srcTime is on the clip's frame. Playing: output time of its source time (through play segments' speed); a playing take piece on a held frame starts at the end of that frame's hold. duration is cut at the output's end; a release 1 clip left with < 0.05 s is dropped, a take piece only when nothing is left. duck is true for playing clips and every take piece. */
 export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' | 'end'>, voiceClips: AlignedVoiceClip[], fps: number): VoicePlacement[] {
   const starts: number[] = []
   let total = 0
@@ -67,6 +76,14 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
   }
 
   const outStartOf = (voice: AlignedVoiceClip): number | null => {
+    if (voice.take && !voice.frozen) {
+      const frame = frameIndexAt(voice.startTime, fps)
+      let held = -1
+      segments.forEach((s, i) => {
+        if (s.kind === 'hold' && frameIndexAt(s.srcTime, fps) === frame) held = i
+      })
+      if (held >= 0) return starts[held] + segmentOutputDuration(segments[held])
+    }
     if (voice.frozen) {
       const frame = frameIndexAt(voice.startTime, fps)
       const sameFrame = (s: OutputSegment) => s.kind === 'hold' && frameIndexAt(s.srcTime, fps) === frame
@@ -89,15 +106,28 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
     const outStart = outStartOf(voice)
     if (outStart === null) continue
     const duration = Math.min(voice.duration, total - outStart)
-    if (duration < MIN_PLACED_SECONDS) continue
-    placements.push({ id: voice.id, outStart, duration, duck: !voice.frozen })
+    if (voice.take ? !(duration > 0) : duration < MIN_PLACED_SECONDS) continue
+    placements.push({
+      id: voice.id,
+      key: voiceAudioKey(voice),
+      offset: voice.take?.offset ?? 0,
+      take: voice.take !== undefined,
+      outStart,
+      duration,
+      duck: !voice.frozen || voice.take !== undefined,
+    })
   }
   return placements
 }
 
+/** Recordings: one per release 1 clip, one per take. Pieces: every voice clip in the clip. */
 export function voiceLimitError(clip: Pick<Clip, 'start' | 'end'>, voiceClips: AlignedVoiceClip[], fps: number): string | null {
-  const count = voiceClips.filter((voice) => inClip(clip, voice, fps)).length
-  return count > MAX_VOICE_CLIPS_PER_CLIP ? `Too many voice clips in this clip (max ${MAX_VOICE_CLIPS_PER_CLIP})` : null
+  const inside = voiceClips.filter((voice) => inClip(clip, voice, fps))
+  const takes = new Set(inside.filter((voice) => voice.take).map(voiceAudioKey))
+  const recordings = takes.size + inside.filter((voice) => !voice.take).length
+  if (recordings > MAX_VOICE_CLIPS_PER_CLIP) return `Too many voice clips in this clip (max ${MAX_VOICE_CLIPS_PER_CLIP})`
+  if (inside.length > MAX_VOICE_PIECES_PER_CLIP) return `Too many voice pieces in this clip (max ${MAX_VOICE_PIECES_PER_CLIP})`
+  return null
 }
 
 /** Windows closer than twice the duck ramp are joined, in time order, so the game sound does not pump up between them. */
@@ -112,21 +142,67 @@ function mergeWindows(windows: { start: number; end: number }[]): { start: numbe
   return merged
 }
 
+type Run = { offset: number; outStart: number; duration: number }
+
+/** Each take's placements in output order, joined while they run on in both the recording and the output. Keyed by the placement that starts each run. */
+function takeRuns(placements: VoicePlacement[]): Map<VoicePlacement, Run> {
+  const byKey = new Map<string, VoicePlacement[]>()
+  for (const placement of placements) {
+    if (!placement.take) continue
+    const list = byKey.get(placement.key) ?? []
+    list.push(placement)
+    byKey.set(placement.key, list)
+  }
+  const runs = new Map<VoicePlacement, Run>()
+  for (const list of byKey.values()) {
+    let run: Run | null = null
+    for (const placement of [...list].sort((a, b) => a.outStart - b.outStart)) {
+      if (
+        run &&
+        Math.abs(placement.offset - (run.offset + run.duration)) <= JOIN_OFFSET_EPSILON &&
+        Math.abs(placement.outStart - (run.outStart + run.duration)) <= JOIN_OUT_EPSILON
+      ) {
+        run.duration = placement.outStart + placement.duration - run.outStart
+        continue
+      }
+      run = { offset: placement.offset, outStart: placement.outStart, duration: placement.duration }
+      runs.set(placement, run)
+    }
+  }
+  return runs
+}
+
 export async function buildVoiceMix(
   placements: VoicePlacement[],
   duck: VoiceDuck,
-  getAudio: (id: string) => Blob | undefined = getVoiceAudio,
+  getAudio: (key: string) => Blob | undefined = getVoiceAudio,
 ): Promise<VoiceMix | undefined> {
+  const runs = takeRuns(placements)
+  const recordings: Uint8Array[] = []
+  const takeRecording = new Map<string, number | null>()
+  const recordingOf = async (key: string): Promise<number | null> => {
+    const blob = getAudio(key)
+    if (!blob) return null
+    const data = new Uint8Array(await blob.arrayBuffer())
+    if (data.byteLength === 0) return null
+    recordings.push(data)
+    return recordings.length - 1
+  }
   const tracks: VoiceTrack[] = []
   const windows: { start: number; end: number }[] = []
   for (const placement of placements) {
-    const blob = getAudio(placement.id)
-    if (!blob) continue
-    const data = new Uint8Array(await blob.arrayBuffer())
-    if (data.byteLength === 0) continue
-    tracks.push({ data, outStart: placement.outStart, duration: placement.duration })
+    let recording: number | null
+    if (placement.take) {
+      if (!takeRecording.has(placement.key)) takeRecording.set(placement.key, await recordingOf(placement.key))
+      recording = takeRecording.get(placement.key) ?? null
+    } else {
+      recording = await recordingOf(placement.key)
+    }
+    if (recording === null) continue
+    const run = placement.take ? runs.get(placement) : placement
+    if (run) tracks.push({ recording, offset: run.offset, outStart: run.outStart, duration: run.duration, exact: placement.take })
     if (placement.duck) windows.push({ start: placement.outStart, end: placement.outStart + placement.duration })
   }
   if (tracks.length === 0) return undefined
-  return { tracks, duckWindows: mergeWindows(windows), duckGain: DUCK_GAIN[duck] }
+  return { recordings, tracks, duckWindows: mergeWindows(windows), duckGain: DUCK_GAIN[duck] }
 }

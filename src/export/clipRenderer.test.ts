@@ -217,7 +217,12 @@ describe('renderClip voice', () => {
       { kind: 'hold', srcTime: 3, duration: 3 },
       { kind: 'play', srcStart: 3, srcEnd: 10 },
     ])
-    expect(sent.voice).toEqual({ tracks: [{ data: new Uint8Array([7, 7]), outStart: 3, duration: 3 }], duckWindows: [], duckGain: 0 })
+    expect(sent.voice).toEqual({
+      recordings: [new Uint8Array([7, 7])],
+      tracks: [{ recording: 0, offset: 0, outStart: 3, duration: 3, exact: false }],
+      duckWindows: [],
+      duckGain: 0,
+    })
     expect(sent).not.toHaveProperty('forceAudio')
   })
 

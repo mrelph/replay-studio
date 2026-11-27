@@ -58,7 +58,7 @@ describe('timeline holds from frozen voice clips', () => {
     const frozen = [voice('v', startTime, 1.5, true)]
     const { segments } = buildOutputTimeline(clip, withVoiceFreezes([], frozen, 30), 30)
     expect(segments[0]).toEqual({ kind: 'hold', srcTime: 2.01, duration: 1.5 })
-    expect(placeVoice(segments, clip, frozen, 30)).toEqual([{ id: 'v', outStart: 0, duration: 1.5, duck: false }])
+    expect(placeVoice(segments, clip, frozen, 30)).toEqual([{ id: 'v', key: 'v', offset: 0, take: false, outStart: 0, duration: 1.5, duck: false }])
     expect(voiceLimitError(clip, Array.from({ length: 41 }, () => frozen[0]), 30)).not.toBeNull()
   })
 
@@ -82,7 +82,7 @@ describe('timeline holds from frozen voice clips', () => {
       const { segments, placed } = run(clip, [carrierAt(timeForFrame(60, 30), 3)], [voice('v', 2, 1, true)])
       expect(segments[0]).toEqual({ kind: 'hold', srcTime: 2.01, duration: 3 })
       expect(segments.filter((s) => s.kind === 'hold')).toHaveLength(1)
-      expect(placed).toEqual([{ id: 'v', outStart: 0, duration: 1, duck: false }])
+      expect(placed).toEqual([{ id: 'v', key: 'v', offset: 0, take: false, outStart: 0, duration: 1, duck: false }])
     })
 
     it('in-point frame, no carrier: the voice holds there', () => {
@@ -97,7 +97,7 @@ describe('timeline holds from frozen voice clips', () => {
       const carrierTime = timeForFrame(150, 30)
       const { segments, placed } = run(clip, [carrierAt(carrierTime, 0.5)], [voice('v', 5, 1, true)])
       expect(segments).toContainEqual({ kind: 'hold', srcTime: carrierTime, duration: 1 })
-      expect(placed).toEqual([{ id: 'v', outStart: carrierTime, duration: 1, duck: false }])
+      expect(placed).toEqual([{ id: 'v', key: 'v', offset: 0, take: false, outStart: carrierTime, duration: 1, duck: false }])
     })
 
     it('out-point frame, no carrier: left out', () => {
@@ -122,7 +122,7 @@ describe('placeVoice', () => {
       30,
     )
     expect(placeVoice(segments, { start: 0, end: 10 }, [voice('v', 4, 2, true)], 30)).toEqual([
-      { id: 'v', outStart: 5, duration: 2, duck: false },
+      { id: 'v', key: 'v', offset: 0, take: false, outStart: 5, duration: 2, duck: false },
     ])
   })
 
@@ -148,7 +148,7 @@ describe('placeVoice', () => {
   it('places a playing clip after the holds before it', () => {
     const { segments } = buildOutputTimeline({ start: 2, end: 10 }, [{ startTime: 3, freezeDuration: 2 }], 30)
     expect(placeVoice(segments, { start: 2, end: 10 }, [voice('v', 4, 1, false)], 30)).toEqual([
-      { id: 'v', outStart: 4, duration: 1, duck: true },
+      { id: 'v', key: 'v', offset: 0, take: false, outStart: 4, duration: 1, duck: true },
     ])
   })
 
@@ -193,15 +193,15 @@ describe('buildVoiceMix', () => {
 
   it('is undefined when no placement has audio', async () => {
     expect(await buildVoiceMix([], 'low')).toBeUndefined()
-    expect(await buildVoiceMix([{ id: 'x', outStart: 0, duration: 1, duck: true }], 'low', () => undefined)).toBeUndefined()
+    expect(await buildVoiceMix([{ id: 'x', key: 'x', offset: 0, take: false, outStart: 0, duration: 1, duck: true }], 'low', () => undefined)).toBeUndefined()
   })
 
   it('joins duck windows closer than 0.3 s and keeps wider gaps apart', async () => {
     const mix = (b: number) =>
       buildVoiceMix(
         [
-          { id: 'a', outStart: 1, duration: 1, duck: true },
-          { id: 'b', outStart: b, duration: 3 - b, duck: true },
+          { id: 'a', key: 'a', offset: 0, take: false, outStart: 1, duration: 1, duck: true },
+          { id: 'b', key: 'b', offset: 0, take: false, outStart: b, duration: 3 - b, duck: true },
         ],
         'low',
         () => blob,
@@ -213,20 +213,139 @@ describe('buildVoiceMix', () => {
   it('carries the audio bytes and ducks only under playing clips', async () => {
     const mix = await buildVoiceMix(
       [
-        { id: 'a', outStart: 1, duration: 2, duck: true },
-        { id: 'b', outStart: 5, duration: 1, duck: false },
-        { id: 'c', outStart: 2.5, duration: 1, duck: true },
+        { id: 'a', key: 'a', offset: 0, take: false, outStart: 1, duration: 2, duck: true },
+        { id: 'b', key: 'b', offset: 0, take: false, outStart: 5, duration: 1, duck: false },
+        { id: 'c', key: 'c', offset: 0, take: false, outStart: 2.5, duration: 1, duck: true },
       ],
       'low',
       () => blob,
     )
-    expect(mix?.tracks.map((t) => [Array.from(t.data), t.outStart, t.duration])).toEqual([
-      [[1, 2, 3], 1, 2],
-      [[1, 2, 3], 5, 1],
-      [[1, 2, 3], 2.5, 1],
+    expect(mix?.recordings.map((r) => Array.from(r))).toEqual([[1, 2, 3], [1, 2, 3], [1, 2, 3]])
+    expect(mix?.tracks).toEqual([
+      { recording: 0, offset: 0, outStart: 1, duration: 2, exact: false },
+      { recording: 1, offset: 0, outStart: 5, duration: 1, exact: false },
+      { recording: 2, offset: 0, outStart: 2.5, duration: 1, exact: false },
     ])
     expect(mix?.duckWindows).toEqual([{ start: 1, end: 3.5 }])
     expect(mix?.duckGain).toBe(0.25)
-    expect((await buildVoiceMix([{ id: 'a', outStart: 0, duration: 1, duck: true }], 'off', () => blob))?.duckGain).toBe(0)
+    expect((await buildVoiceMix([{ id: 'a', key: 'a', offset: 0, take: false, outStart: 0, duration: 1, duck: true }], 'off', () => blob))?.duckGain).toBe(0)
+  })
+})
+
+describe('takes', () => {
+  const piece = (id: string, startTime: number, duration: number, frozen: boolean, offset: number, hold?: number, takeId = 'T'): VoiceClip => ({
+    id, startTime, duration, frozen, mime: 'audio/webm', take: hold === undefined ? { id: takeId, offset } : { id: takeId, offset, hold },
+  })
+  // Task 3's first case: hold on 2.0 for 3 s, play 2.0 to 5.0, hold on 5.0 for 2 s.
+  const unedited = () => [piece('p0', 2, 3, true, 0, 3), piece('p1', 2, 3, false, 3), piece('p2', 5, 2, true, 6, 2)]
+  const blob = { arrayBuffer: async () => new Uint8Array([9, 9]).buffer } as unknown as Blob
+  const place = (clip: { start: number; end: number }, annotations: { startTime: number; freezeDuration: number; toolType?: string }[], pieces: VoiceClip[]) => {
+    const aligned = alignVoiceToCarriers(annotations, pieces, 30)
+    const { segments } = buildOutputTimeline(clip, withVoiceFreezes(annotations, aligned, 30), 30)
+    return placeVoice(segments, clip, aligned, 30)
+  }
+  const mixOf = async (placements: ReturnType<typeof placeVoice>) => {
+    const keys: string[] = []
+    const mix = await buildVoiceMix(placements, 'low', (key) => {
+      keys.push(key)
+      return blob
+    })
+    return { mix, keys }
+  }
+
+  it('holds a frozen take piece for its hold, not its audio length', () => {
+    const p = piece('p', 3, 2.033, true, 0, 2)
+    expect(buildOutputTimeline({ start: 0, end: 10 }, withVoiceFreezes([], [p], 30), 30).segments).toContainEqual({ kind: 'hold', srcTime: 3, duration: 2 })
+    const carrier = { startTime: 3, freezeDuration: 1, toolType: 'freeze' }
+    const aligned = alignVoiceToCarriers([carrier], [p], 30)
+    expect(buildOutputTimeline({ start: 0, end: 10 }, withVoiceFreezes([carrier], aligned, 30), 30).segments).toContainEqual({ kind: 'hold', srcTime: 3, duration: 2 })
+  })
+
+  it('places an unedited take at 0, 3 and 6, all ducking', () => {
+    const placed = place({ start: 2, end: 10 }, [], unedited())
+    expect(placed.map((p) => [p.key, p.offset, p.take, p.outStart, p.duration, p.duck])).toEqual([
+      ['T', 0, true, 0, 3, true],
+      ['T', 3, true, 3, 3, true],
+      ['T', 6, true, 6, 2, true],
+    ])
+  })
+
+  it('places the playing piece on a held frame at the end of that hold when the carrier has another startTime', () => {
+    const placed = place({ start: 2, end: 10 }, [{ startTime: 2.02, freezeDuration: 1, toolType: 'freeze' }], unedited())
+    expect(placed[0].outStart).toBeCloseTo(0.02, 9)
+    expect(placed[1].outStart).toBeCloseTo(3.02, 9)
+  })
+
+  it('keeps the playing piece of a take held on the in point\'s own frame', () => {
+    const placed = place({ start: 2.01, end: 10 }, [], unedited())
+    expect(placed.map((p) => p.id)).toEqual(['p0', 'p1', 'p2'])
+    expect(placed[1].outStart).toBeCloseTo(3, 9)
+  })
+
+  it('places a 0.03 s take piece but still drops a 0.03 s release 1 clip', () => {
+    const placed = place({ start: 0, end: 10 }, [], [piece('t', 3, 0.03, false, 0), voice('r', 4, 0.03, false)])
+    expect(placed.map((p) => p.id)).toEqual(['t'])
+    expect(placed[0].duration).toBeCloseTo(0.03, 9)
+  })
+
+  it('joins an unedited take into one exact track and one duck window, sending the recording once', async () => {
+    const { mix, keys } = await mixOf(place({ start: 2, end: 10 }, [], unedited()))
+    expect(keys).toEqual(['T'])
+    expect(mix?.recordings).toHaveLength(1)
+    expect(mix?.tracks).toEqual([{ recording: 0, offset: 0, outStart: 0, duration: 8, exact: true }])
+    expect(mix?.duckWindows).toEqual([{ start: 0, end: 8 }])
+  })
+
+  it('splits the take in two runs where a freeze inside the playing piece holds the picture', async () => {
+    const { mix } = await mixOf(place({ start: 2, end: 10 }, [{ startTime: 4, freezeDuration: 1 }], unedited()))
+    expect(mix?.tracks).toEqual([
+      { recording: 0, offset: 0, outStart: 0, duration: 6, exact: true },
+      { recording: 0, offset: 6, outStart: 7, duration: 2, exact: true },
+    ])
+  })
+
+  it('never plays a deleted middle piece', async () => {
+    const [first, , last] = unedited()
+    const { mix } = await mixOf(place({ start: 2, end: 10 }, [], [first, last]))
+    expect(mix?.tracks).toEqual([
+      { recording: 0, offset: 0, outStart: 0, duration: 3, exact: true },
+      { recording: 0, offset: 6, outStart: 6, duration: 2, exact: true },
+    ])
+    for (const t of mix!.tracks) expect(t.offset >= 6 || t.offset + t.duration <= 3).toBe(true)
+  })
+
+  it('leaves out a piece before the in point and cuts the run at the output end', async () => {
+    const pieces = [piece('a', 1, 1, false, 0), piece('b', 2, 3, true, 1, 3), piece('c', 2, 3, false, 4), piece('d', 5, 2, true, 7, 2)]
+    const placed = place({ start: 1.5, end: 4 }, [], pieces)
+    expect(placed.map((p) => p.id)).toEqual(['b', 'c'])
+    const { mix } = await mixOf(placed)
+    expect(mix?.tracks).toHaveLength(1)
+    expect(mix?.tracks[0]).toMatchObject({ recording: 0, offset: 1, outStart: 0.5, exact: true })
+    expect(mix?.tracks[0].duration).toBeCloseTo(5, 9)
+  })
+
+  it('keeps two takes in separate recordings and release 1 clips in their own', async () => {
+    const placed = place({ start: 0, end: 20 }, [], [voice('r', 1, 1, false), piece('x', 3, 1, false, 0, undefined, 'A'), piece('y', 6, 1, false, 0, undefined, 'B'), piece('z', 7, 1, false, 1, undefined, 'A')])
+    const { mix, keys } = await mixOf(placed)
+    expect(keys).toEqual(['r', 'A', 'B'])
+    expect(mix?.tracks.map((t) => [t.recording, t.offset, t.outStart, t.exact])).toEqual([
+      [0, 0, 1, false],
+      [1, 0, 3, true],
+      [2, 0, 6, true],
+      [1, 1, 7, true],
+    ])
+  })
+
+  describe('voiceLimitError', () => {
+    const takes = (n: number) => Array.from({ length: n }, (_, i) => piece(`p${i}`, i * 0.5, 0.4, false, 0, undefined, `T${i}`))
+    const pieces = (n: number) => Array.from({ length: n }, (_, i) => piece(`p${i}`, i * 0.05, 0.05, false, i * 0.05))
+
+    it('counts recordings up to 40 and pieces up to 400', () => {
+      expect(voiceLimitError({ start: 0, end: 30 }, takes(41), 30)).toBe('Too many voice clips in this clip (max 40)')
+      expect(voiceLimitError({ start: 0, end: 30 }, pieces(401), 30)).toBe('Too many voice pieces in this clip (max 400)')
+      const forty = takes(40)
+      const many = [...forty, ...pieces(360).map((p) => ({ ...p, take: { ...p.take!, id: 'T0' } }))]
+      expect(voiceLimitError({ start: 0, end: 30 }, many, 30)).toBeNull()
+    })
   })
 })

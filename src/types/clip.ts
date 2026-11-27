@@ -90,10 +90,10 @@ export interface ClipEncodeStartOptions {
   forceAudio?: boolean
 }
 
-/** One voice recording placed on the output timeline, in output seconds. */
-export interface VoiceTrack { data: Uint8Array; outStart: number; duration: number }
+/** `duration` seconds of recordings[recording] from `offset`, placed at `outStart` on the output timeline. `exact`: a take's run, cut and placed to the sample. */
+export interface VoiceTrack { recording: number; offset: number; outStart: number; duration: number; exact: boolean }
 /** Base audio is multiplied by `duckGain` inside `duckWindows` (output seconds). */
-export interface VoiceMix { tracks: VoiceTrack[]; duckWindows: { start: number; end: number }[]; duckGain: number }
+export interface VoiceMix { recordings: Uint8Array[]; tracks: VoiceTrack[]; duckWindows: { start: number; end: number }[]; duckGain: number }
 
 export interface ClipEncodeReelPart {
   reelId: string
