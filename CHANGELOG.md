@@ -13,6 +13,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Collaborative annotation features
 - Cloud storage integration
 
+## [1.11.0] - 2026-11-27
+
+### Added
+- Record a take. Press `Shift+N`, or click the Record a take button, then
+  play, pause, step and draw while you talk. Press it again to stop. A take
+  stops by itself at 10 minutes.
+- A take shows in the Voice lane as joined pieces, one per stretch of playing
+  or held frame. A selected piece has Delete take beside Delete, which
+  removes the whole take.
+- MP4 exports play an unedited take as one continuous recording, with no gap
+  or click where its pieces meet.
+
+### Changed
+- The project file is version 1.6 and stores each take's audio once. 1.10.0
+  cannot open it. Projects from 1.5 and earlier open unchanged.
+- Voice recording needs the speed control at 1x.
+- An exported clip holds up to 40 recordings and 400 voice pieces.
+
+### Fixed
+- A voice clip that starts on a held frame now sounds after the hold in the
+  app, as it already did in exports.
+- Pressing Play during a hold no longer starts a voice clip a second time on
+  top of itself.
+
 ## [1.10.0] - 2026-11-26
 
 ### Added
