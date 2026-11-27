@@ -3,7 +3,7 @@ import { useVoiceStore } from '@/stores/voiceStore'
 import { useSpeedStore } from '@/stores/speedStore'
 import { useDrawingStore } from '@/stores/drawingStore'
 import { Button, Select } from '@/components/ui'
-import { playVoice, stopVoice } from '@/voice/voicePlayback'
+import { playVoiceClip, stopVoice } from '@/voice/voicePlayback'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 
 function formatSeconds(seconds: number): string {
@@ -54,13 +54,13 @@ export default function VoiceLane({ duration, topClass }: { duration: number; to
             onClick={(e) => {
               e.stopPropagation()
               selectVoiceClip(clip.id)
-              playVoice(clip.id)
+              playVoiceClip(clip)
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
                 selectVoiceClip(clip.id)
-                playVoice(clip.id)
+                playVoiceClip(clip)
               }
             }}
           >

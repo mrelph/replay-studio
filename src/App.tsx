@@ -27,7 +27,8 @@ import { useVoiceStore } from './stores/voiceStore'
 import { clearVoiceAudio, setVoiceAudio } from './voice/voiceAudio'
 import { cancelVoiceRecording } from './voice/voiceRecording'
 import { discardTake } from './voice/takeRecording'
-import { stopVoice } from './voice/voicePlayback'
+import { decodeTakes, stopVoice } from './voice/voicePlayback'
+import { clearTakeAudio } from './voice/takeAudio'
 import { serializeProject, exportProjectToJSON, importProjectFromJSON, deserializeFabricObject, hasProjectContent, serializeVoiceClips, restoreVoiceClips } from './utils/projectSerializer'
 import type { ProjectData } from './utils/projectSerializer'
 import type { Annotation } from './stores/drawingStore'
@@ -122,6 +123,7 @@ function App() {
       discardTake()
       useVoiceStore.getState().replaceAll([])
       clearVoiceAudio()
+      clearTakeAudio()
       useDrawingStore.getState().clearHistory()
     } else if (activeProjectRequestIdRef.current !== projectRequestId) {
       return null
@@ -343,8 +345,10 @@ function App() {
       cancelVoiceRecording()
       discardTake()
       clearVoiceAudio()
+      clearTakeAudio()
       voice.audio.forEach((blob, id) => setVoiceAudio(id, blob))
       useVoiceStore.getState().replaceAll(voice.clips)
+      decodeTakes(voice.clips)
       setCurrentProjectPath(filePath)
       activeProjectRequestIdRef.current = null
       setPendingProjectLoad((pending) => pending?.requestId === requestId ? null : pending)

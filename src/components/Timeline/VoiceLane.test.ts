@@ -3,10 +3,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import VoiceLane, { VoiceClipDetails, VoiceDuckSelect } from './VoiceLane'
 import { useVoiceStore } from '@/stores/voiceStore'
-import { playVoice, stopVoice } from '@/voice/voicePlayback'
+import { playVoiceClip, stopVoice } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
 
-vi.mock('@/voice/voicePlayback', () => ({ playVoice: vi.fn(), stopVoice: vi.fn() }))
+vi.mock('@/voice/voicePlayback', () => ({ playVoiceClip: vi.fn(), stopVoice: vi.fn() }))
 
 const playing: VoiceClip = { id: 'v1', startTime: 2, duration: 2.4, frozen: false, mime: 'audio/webm' }
 const frozen: VoiceClip = { id: 'v2', startTime: 8, duration: 3, frozen: true, mime: 'audio/webm' }
@@ -66,7 +66,7 @@ describe('VoiceLane', () => {
     const bar = container.querySelector('[role="button"]') as HTMLElement
     await act(async () => bar.click())
     expect(useVoiceStore.getState().selectedId).toBe('v1')
-    expect(playVoice).toHaveBeenCalledWith('v1')
+    expect(playVoiceClip).toHaveBeenCalledWith(playing)
     await render()
     await act(async () => (container.querySelector('[aria-label="Voice lane"]') as HTMLElement).click())
     expect(useVoiceStore.getState().selectedId).toBeNull()

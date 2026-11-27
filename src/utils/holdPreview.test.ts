@@ -47,4 +47,9 @@ describe('previewHoldFor', () => {
     expect(previewHoldFor([ann('freeze-1', 'freeze', 0)], [voice(2)], frameTime, frameTime, fps)).toMatchObject({ seconds: 2, voiceId: 'v1' })
     expect(previewHoldFor([ann('freeze-1', 'freeze', 4)], [voice(2)], frameTime, frameTime, fps)).toMatchObject({ seconds: 4, voiceId: 'v1' })
   })
+
+  it('holds a frozen take piece for take.hold, not its duration', () => {
+    const takePiece: VoiceClip = { ...voice(3), take: { id: 'T', offset: 0, hold: 1.2 } }
+    expect(previewHoldFor([], [takePiece], frameTime, frameTime, fps)).toMatchObject({ seconds: 1.2, voiceId: 'v1' })
+  })
 })

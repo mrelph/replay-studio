@@ -70,7 +70,8 @@ class FakeContext {
     return fakeBuffer(Array.from({ length: channels }, () => new Float32Array(length)), sampleRate)
   }
   createMediaStreamSource = vi.fn(() => ({ connect: vi.fn() }))
-  createMediaStreamDestination = vi.fn(() => ({ stream: { getTracks: () => [this.destTrack] } }))
+  createMediaStreamDestination = vi.fn(() => ({ channelCount: 2, stream: { getTracks: () => [this.destTrack] } }))
+  resume = vi.fn().mockResolvedValue(undefined)
 }
 
 class FakeMediaRecorder {
@@ -117,6 +118,12 @@ describe('startTakeRecorder', () => {
     expect(ctx.createMediaStreamSource).toHaveBeenCalledTimes(1)
     expect(ctx.createMediaStreamDestination).toHaveBeenCalledTimes(1)
     expect(rec.state).toBe('recording')
+  })
+
+  it('records one channel and resumes its context', async () => {
+    const { ctx } = await takeRecorder()
+    expect(ctx.createMediaStreamDestination.mock.results[0].value.channelCount).toBe(1)
+    expect(ctx.resume).toHaveBeenCalled()
   })
 
   it('now() is 0 before the start event and context time since it, less the clock offset, after', async () => {
@@ -259,5 +266,63 @@ describe('take audio playback', () => {
     expect(onEnd).toHaveBeenCalledTimes(1)
     expect(ctx.sources[0].stop).toHaveBeenCalledTimes(2)
     expect(playTakeRange('k', 0, 1)).toBeNull()
+  })
+
+  it('resumes the playback context when decoding and playing, ignoring a refusal', async () => {
+    ctx.resume.mockRejectedValue(new Error('no'))
+    await decodeTakeAudio('k', blob)
+    expect(ctx.resume).toHaveBeenCalledTimes(1)
+    playTakeRange('k', 0, 1)
+    expect(ctx.resume).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns null when the mono mix-down throws', async () => {
+    ctx.decodeAudioData.mockResolvedValueOnce(fakeBuffer([new Float32Array(2), new Float32Array(2)]))
+    ctx.createBuffer = () => {
+      throw new Error('out of memory')
+    }
+    await expect(decodeTakeAudio('k', blob)).resolves.toBeNull()
+  })
+
+  it('position() stops advancing once stopped', async () => {
+    await decodeTakeAudio('k', blob)
+    ctx.currentTime = 1
+    const play = playTakeRange('k', 2, 5)!
+    ctx.currentTime = 2
+    play.stop()
+    ctx.currentTime = 3
+    expect(play.position()).toBeCloseTo(3, 9)
+  })
+
+  it('extend() inside the fade-out brings the gain back up from where it is, with no jump', async () => {
+    await decodeTakeAudio('k', blob)
+    ctx.currentTime = 10
+    const play = playTakeRange('k', 0, 1)!
+    const gain = ctx.gains[0].gain
+    ctx.currentTime = 10.998
+    gain.value = 0.4
+    gain.setValueAtTime.mockClear()
+    gain.linearRampToValueAtTime.mockClear()
+    play.extend(2)
+    expect(gain.cancelScheduledValues).toHaveBeenLastCalledWith(10.998)
+    expect(gain.setValueAtTime.mock.calls[0]).toEqual([0.4, 10.998])
+    expect(gain.linearRampToValueAtTime.mock.calls[0][0]).toBe(1)
+    expect(gain.linearRampToValueAtTime.mock.calls[0][1]).toBeCloseTo(11.003, 9)
+    expect(gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 12)
+    expect(ctx.sources[0].stop).toHaveBeenLastCalledWith(12)
+  })
+
+  it('extend() of a range under 10 ms keeps the start ramp', async () => {
+    await decodeTakeAudio('k', blob)
+    ctx.currentTime = 10
+    const play = playTakeRange('k', 0, 0.008)!
+    const gain = ctx.gains[0].gain
+    ctx.currentTime = 10.002
+    gain.value = 0.4
+    gain.linearRampToValueAtTime.mockClear()
+    play.extend(1)
+    expect(gain.cancelScheduledValues).toHaveBeenLastCalledWith(10.002)
+    expect(gain.linearRampToValueAtTime.mock.calls[0]).toEqual([1, 10.005])
+    expect(gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 11)
   })
 })

@@ -1,7 +1,14 @@
 import type { Annotation } from '@/stores/drawingStore'
 import type { VoiceClip } from '@/types/voice'
+import { toast } from '@/components/ui/Toast'
+import { useVoiceStore, voiceGeneration } from '@/stores/voiceStore'
 import { frameIndexAt } from '@/utils/frames'
-import { voiceAudioUrl } from './voiceAudio'
+import { voiceAudioKey, voiceHoldSeconds } from '@/utils/voiceClips'
+import { getVoiceAudio, voiceAudioUrl } from './voiceAudio'
+import { decodeTakeAudio, playTakeRange } from './takeAudio'
+
+/** How far apart a sounding take source and the next piece's offset may be for the source to carry on into it. */
+export const TAKE_SEAM_SECONDS = 0.25
 
 export interface EffectiveHold {
   id: string
@@ -37,7 +44,7 @@ export function effectiveHolds(annotations: Annotation[], clips: VoiceClip[], fp
     const frame = frameIndexAt(clip.startTime, fps)
     const existing = byFrame.get(frame)
     if (existing) {
-      existing.seconds = Math.max(existing.seconds, clip.duration)
+      existing.seconds = Math.max(existing.seconds, voiceHoldSeconds(clip))
       existing.voiceId = clip.id
       continue
     }
@@ -45,7 +52,7 @@ export function effectiveHolds(annotations: Annotation[], clips: VoiceClip[], fp
     const carriers = annotations.filter((a) => typeof a.freezeDuration === 'number' && frameIndexAt(a.startTime, fps) === frame)
     const carrier = carriers.find((a) => a.toolType === 'freeze') ?? carriers[0]
     const time = carrier?.startTime ?? clip.startTime
-    const hold: EffectiveHold = { id: holdIdAt(time, fps), time, seconds: clip.duration, voiceId: clip.id }
+    const hold: EffectiveHold = { id: holdIdAt(time, fps), time, seconds: voiceHoldSeconds(clip), voiceId: clip.id }
     byFrame.set(frame, hold)
     holds.push(hold)
   }
@@ -57,29 +64,36 @@ export function voiceCrossed(clips: VoiceClip[], prevTime: number, curTime: numb
   return clips.find((clip) => !clip.frozen && clip.startTime > prevTime && clip.startTime <= curTime)
 }
 
-/** The playing clip to start on a timeupdate going prevTime → curTime. A hold firing at holdTime on the same tick cuts the window there: the video goes back to it. skipId is a clip already started when playback began on its frame. */
+/** A playing clip at or after a hold's time on the hold's frame sounds after the hold, as in the export. */
+function waitsOnHold(clip: VoiceClip, holdTime: number, fps: number): boolean {
+  return clip.startTime >= holdTime && frameIndexAt(clip.startTime, fps) === frameIndexAt(holdTime, fps)
+}
+
+/** The playing clip to start on a timeupdate going prevTime → curTime. A hold firing at holdTime on the same tick cuts the window there: the video goes back to it. skipId is a clip already started when playback began on its frame. With fps, a clip waiting on the hold (waitsOnHold) is left for after it. */
 export function voiceToStart(
   clips: VoiceClip[],
   prevTime: number,
   curTime: number,
   holdTime: number | null,
   skipId: string | null,
+  fps?: number,
 ): VoiceClip | undefined {
-  const end = holdTime ?? curTime
-  return clips.find((clip) => !clip.frozen && clip.id !== skipId && clip.startTime > prevTime && clip.startTime <= end)
+  return voicesToStart(clips, prevTime, curTime, holdTime, skipId, fps)[0]
 }
 
-/** Every playing clip voiceToStart's rule admits (start in (prevTime, holdTime ?? curTime], not skipId), earliest first. */
+/** Every playing clip voiceToStart's rule admits (start in (prevTime, holdTime ?? curTime], not skipId, not waiting on the hold when fps is given), earliest first. */
 export function voicesToStart(
   clips: VoiceClip[],
   prevTime: number,
   curTime: number,
   holdTime: number | null,
   skipId: string | null,
+  fps?: number,
 ): VoiceClip[] {
   const end = holdTime ?? curTime
   return clips
     .filter((clip) => !clip.frozen && clip.id !== skipId && clip.startTime > prevTime && clip.startTime <= end)
+    .filter((clip) => holdTime === null || fps === undefined || !waitsOnHold(clip, holdTime, fps))
     .sort((a, b) => a.startTime - b.startTime)
 }
 
@@ -89,11 +103,24 @@ export interface VoiceAdvance {
   clearSkip: boolean
 }
 
-/** Moves the voice cursor (playing clips at or before it are dealt with) on to `end`: the clips to start, the new cursor, and whether the clip started on playback's first frame (skip) is now behind. Never moves back, so each clip starts once whichever check (timeupdate or a frame) gets there first. */
-export function advanceVoice(clips: VoiceClip[], cursor: number, end: number, skip: VoiceClip | null): VoiceAdvance {
+/** Moves the voice cursor (playing clips at or before it are dealt with) on to `end`: the clips to start, the new cursor, and whether the clip started on playback's first frame (skip) is now behind. Never moves back, so each clip starts once whichever check (timeupdate or a frame) gets there first. With fps, `end` is a hold's time: clips waiting on it are not started and the cursor stays before them. */
+export function advanceVoice(clips: VoiceClip[], cursor: number, end: number, skip: VoiceClip | null, fps?: number): VoiceAdvance {
   const clearSkip = skip !== null && end >= skip.startTime
   if (end <= cursor) return { start: [], cursor, clearSkip }
-  return { start: voicesToStart(clips, cursor, end, null, skip?.id ?? null), cursor: end, clearSkip }
+  const start = voicesToStart(clips, cursor, end, fps === undefined ? null : end, skip?.id ?? null, fps)
+  const waiting =
+    fps !== undefined &&
+    clips.some((clip) => !clip.frozen && clip.id !== skip?.id && clip.startTime > cursor && clip.startTime <= end && waitsOnHold(clip, end, fps))
+  if (!waiting) return { start, cursor: end, clearSkip }
+  let next = cursor
+  for (const clip of start) next = Math.max(next, clip.startTime)
+  if (skip && skip.startTime < end) next = Math.max(next, skip.startTime)
+  return { start, cursor: next, clearSkip: skip !== null && next >= skip.startTime }
+}
+
+/** The playing clips a hold kept waiting (waitsOnHold), earliest first: they start when playback goes on from the hold. */
+export function voicesAfterHold(clips: VoiceClip[], hold: EffectiveHold, fps: number): VoiceClip[] {
+  return clips.filter((clip) => !clip.frozen && waitsOnHold(clip, hold.time, fps)).sort((a, b) => a.startTime - b.startTime)
 }
 
 /** True when a playing clip starts after `time`: only then does the player watch every frame for its start. */
@@ -148,10 +175,19 @@ export function createFrameLoop(video: FrameSource, onFrame: () => boolean) {
   }
 }
 
-/** The playing clip whose start is on `time`'s frame: playback that begins there starts it. */
-export function voiceOnFrame(clips: VoiceClip[], time: number, fps: number): VoiceClip | undefined {
+/** The playing clip whose start is on `time`'s frame: playback that begins there starts it. Given the holds, not a clip that waits on one of the frame's holds still to fire from `time` (untriggered, at or after `time`, at or before the clip's start): it sounds after that hold. */
+export function voiceOnFrame(
+  clips: VoiceClip[],
+  time: number,
+  fps: number,
+  holds?: EffectiveHold[],
+  triggered?: ReadonlySet<string>,
+): VoiceClip | undefined {
   const frame = frameIndexAt(time, fps)
-  return clips.find((clip) => !clip.frozen && frameIndexAt(clip.startTime, fps) === frame)
+  const waiting = (holds ?? []).filter((hold) => !triggered?.has(hold.id) && hold.time >= time && frameIndexAt(hold.time, fps) === frame)
+  return clips.find(
+    (clip) => !clip.frozen && frameIndexAt(clip.startTime, fps) === frame && !waiting.some((hold) => waitsOnHold(clip, hold.time, fps)),
+  )
 }
 
 type PlayerFactory = (url: string) => HTMLAudioElement
@@ -166,10 +202,150 @@ export function setVoicePlayerFactory(factory: PlayerFactory | null): void {
 /** 'play': clips over moving video, several may overlap. 'hold': the frame's voice during a hold, one at a time. 'preview': click-to-hear, one at a time. */
 export type VoiceChannel = 'play' | 'hold' | 'preview'
 
-const playing = new Set<{ channel: VoiceChannel; stop: () => void }>()
+interface PlayingEntry {
+  channel: VoiceChannel
+  stop: () => void
+}
+
+const playing = new Set<PlayingEntry>()
+
+/** One take source sounding, carried on across contiguous pieces. `owner` is the piece now playing it; `ends` are the onEnds of every piece it has played. */
+interface TakeRun {
+  key: string
+  from: number
+  to: number
+  position: () => number
+  extend: (duration: number) => void
+  owner: object
+  ends: Set<() => void>
+  entry: PlayingEntry
+}
+
+const runs = new Set<TakeRun>()
+
+/** The piece of the same take whose offset is where `clip` ends, if the store has one. */
+export function takeSuccessor(clips: VoiceClip[], clip: VoiceClip): VoiceClip | undefined {
+  const take = clip.take
+  if (!take) return undefined
+  const end = take.offset + clip.duration
+  return clips.find((c) => c !== clip && c.take?.id === take.id && Math.abs(c.take.offset - end) < 1e-6)
+}
+
+/** Plays a clip on `channel`; returns a stop function. A clip without `take` plays its whole file. A take piece plays its range of the take recording, 0.25 s past its end when the store has its contiguous successor; a source of the same take sounding within 0.25 s of the piece's offset carries on into it instead of a new one starting. Starting a 'hold' or 'preview' clip stops the one already on that channel; 'play' clips overlap. `onEnd` runs once, when the clip's sound ends, fails or is stopped. */
+export function playVoiceClip(clip: VoiceClip, onEnd?: () => void, channel: VoiceChannel = 'preview'): () => void {
+  return clip.take ? playTakePiece(clip, onEnd, channel) : playVoice(clip.id, onEnd, channel)
+}
+
+function playTakePiece(clip: VoiceClip, onEnd: (() => void) | undefined, channel: VoiceChannel): () => void {
+  const take = clip.take!
+  const key = voiceAudioKey(clip)
+  const to = take.offset + clip.duration + (takeSuccessor(useVoiceStore.getState().clips, clip) ? TAKE_SEAM_SECONDS : 0)
+  // A source at its scheduled end has stopped, even before its ended event: it cannot carry on.
+  const run = [...runs].find((r) => {
+    const position = r.position()
+    return r.key === key && position < r.to - 0.001 && Math.abs(position - take.offset) <= TAKE_SEAM_SECONDS
+  })
+  for (const entry of [...playing]) {
+    if (entry === run?.entry) continue
+    // One recording never sounds twice at once; a hold or preview replaces its channel's clip.
+    const sameTake = [...runs].some((r) => r.entry === entry && r.key === key)
+    if (sameTake || (channel !== 'play' && entry.channel === channel)) entry.stop()
+  }
+  const owner = {}
+  let done = false
+  const end = () => {
+    if (done) return
+    done = true
+    onEnd?.()
+  }
+  if (run) {
+    if (to > run.to) {
+      run.extend(to - run.from)
+      run.to = to
+    }
+    run.owner = owner
+    run.entry.channel = channel
+    run.ends.add(end)
+    return pieceStop(run, owner, end)
+  }
+  const fresh: TakeRun = {
+    key,
+    from: take.offset,
+    to,
+    position: () => take.offset,
+    extend: () => {},
+    owner,
+    ends: new Set([end]),
+    entry: { channel, stop: () => {} },
+  }
+  const finish = () => {
+    runs.delete(fresh)
+    playing.delete(fresh.entry)
+    for (const ended of [...fresh.ends]) ended()
+  }
+  const range = playTakeRange(key, take.offset, to - take.offset, finish)
+  if (!range) {
+    reportUnplayable(key)
+    end()
+    return () => {}
+  }
+  fresh.position = range.position
+  fresh.extend = range.extend
+  fresh.entry.stop = range.stop
+  runs.add(fresh)
+  playing.add(fresh.entry)
+  return pieceStop(fresh, owner, end)
+}
+
+/** Stops the run while this piece plays it; once a later piece carries it on, only lets this piece go. */
+function pieceStop(run: TakeRun, owner: object, end: () => void): () => void {
+  return () => {
+    if (run.owner === owner && runs.has(run)) run.entry.stop()
+    else {
+      run.ends.delete(end)
+      end()
+    }
+  }
+}
+
+const UNREADABLE = "This take's audio could not be read"
+const toasted = new Set<string>()
+let toastedGeneration = -1
+
+/** A take piece found no decoded audio: decode (or wait for the decode in flight) and, if the recording cannot be read, toast once for that take. */
+function reportUnplayable(key: string): void {
+  const generation = voiceGeneration()
+  const report = () => {
+    if (generation !== voiceGeneration()) return
+    if (toastedGeneration !== generation) {
+      toasted.clear()
+      toastedGeneration = generation
+    }
+    if (toasted.has(key)) return
+    toasted.add(key)
+    toast('error', UNREADABLE)
+  }
+  const blob = getVoiceAudio(key)
+  if (!blob) {
+    report()
+    return
+  }
+  void decodeTakeAudio(key, blob).then((buffer) => {
+    if (!buffer) report()
+  })
+}
+
+/** Decodes each take recording the clips use (project load), so their pieces can play. */
+export function decodeTakes(clips: VoiceClip[]): void {
+  const keys = new Set(clips.filter((clip) => clip.take).map(voiceAudioKey))
+  for (const key of keys) {
+    const blob = getVoiceAudio(key)
+    if (blob) void decodeTakeAudio(key, blob)
+  }
+}
 
 /** Plays a clip's audio from the start on `channel`; returns a stop function. Starting a 'hold' or 'preview' clip stops the one already on that channel; 'play' clips overlap. `onEnd` runs once, when the clip ends, fails or is stopped. */
-export function playVoice(id: string, onEnd?: () => void, channel: VoiceChannel = 'preview'): () => void {
+function playVoice(id: string, onEnd?: () => void, channel: VoiceChannel = 'preview'): () => void {
   if (channel !== 'play') stopVoice(channel)
   const url = voiceAudioUrl(id)
   if (!url) {
@@ -205,21 +381,23 @@ export function stopVoice(channel?: VoiceChannel): void {
   for (const entry of [...playing]) if (!channel || entry.channel === channel) entry.stop()
 }
 
-/** Plays 'play' clips with `target`'s volume lowered while any of them is sounding; the volume comes back when the last one ends or is stopped. */
+/** Plays clips ('play' by default, or a take piece's hold voice on 'hold') with `target`'s volume lowered while any of them is sounding; the volume comes back when the last one ends or is stopped. A take run counts until its source ends. Returns the clip's stop function. */
 export function createPlayingVoiceDuck(target: { volume: number }, volume: () => number, gain: () => number) {
   let sounding = 0
   let duckGain: number | null = null
   return {
-    play(id: string) {
+    play(clip: VoiceClip, channel: VoiceChannel = 'play', onEnd?: () => void): () => void {
       duckGain = gain()
       target.volume = volume() * duckGain
       sounding += 1
-      playVoice(id, () => {
+      return playVoiceClip(clip, () => {
         sounding -= 1
-        if (sounding > 0) return
-        duckGain = null
-        target.volume = volume()
-      }, 'play')
+        if (sounding === 0) {
+          duckGain = null
+          target.volume = volume()
+        }
+        onEnd?.()
+      }, channel)
     },
     /** The store's volume changed (and was written to the element as is): lower it again while ducked. */
     volumeChanged() {

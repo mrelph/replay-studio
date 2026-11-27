@@ -9,7 +9,7 @@ import { previewHoldFor } from '@/utils/holdPreview'
 import { useSpeedPlayback } from '@/hooks/useSpeedPlayback'
 import { useVoiceStore } from '@/stores/voiceStore'
 import { DUCK_GAIN } from '@/utils/voiceClips'
-import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, hasVoiceAhead, holdIdAt, playVoice, stopVoice, voiceFrameEnd, voiceOnFrame, type EffectiveHold } from '@/voice/voicePlayback'
+import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeSuccessor, voiceFrameEnd, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
 import { playerHolds, takeRunning } from '@/voice/takeRecording'
 
@@ -44,6 +44,8 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
   const isFreezeSeekRef = useRef(false)
   // Stops the voice of the hold in progress, if it has one.
   const holdVoiceStopRef = useRef<(() => void) | null>(null)
+  // The hold in progress: playing clips waiting on its frame start when playback goes on from it.
+  const heldRef = useRef<EffectiveHold | null>(null)
   // A playing clip started because playback began on its frame; the next ticks must not start it again.
   const playStartRef = useRef<VoiceClip | null>(null)
   // Playing clips starting at or before this time have been dealt with; timeupdate and the frame check share it, so a clip starts once.
@@ -55,6 +57,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
   const resetFreezes = useCallback(() => {
     stopVoice()
     playStartRef.current = null
+    heldRef.current = null
     triggeredFreezesRef.current.clear()
     lastTimeRef.current = 0
     voiceCursorRef.current = 0
@@ -94,23 +97,36 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       () => DUCK_GAIN[useVoiceStore.getState().duck],
     )
     // A take records over the voice already there: none of it sounds while one runs.
-    const startPlayingVoice = (id: string) => {
-      if (!takeRunning()) duck.play(id)
+    const startPlayingVoice = (clip: VoiceClip) => {
+      if (!takeRunning()) duck.play(clip)
     }
     const startVoiceOnFrame = () => {
       const { reverseRate, shuttleBaseRate, fps } = useVideoStore.getState()
       if (reverseRate > 0 || shuttleBaseRate !== null) return
-      const clip = voiceOnFrame(useVoiceStore.getState().clips, video.currentTime, fps)
+      const { clips } = useVoiceStore.getState()
+      const holds = playerHolds(useDrawingStore.getState().annotations, clips, fps)
+      const clip = voiceOnFrame(clips, video.currentTime, fps, holds, triggeredFreezesRef.current)
       if (!clip || playStartRef.current?.id === clip.id) return
       playStartRef.current = clip
-      startPlayingVoice(clip.id)
+      startPlayingVoice(clip)
     }
-    // Starts the playing clips between the voice cursor and `end`, then moves the cursor there.
-    const startVoicesThrough = (clips: VoiceClip[], end: number) => {
-      const advance = advanceVoice(clips, voiceCursorRef.current, end, playStartRef.current)
+    // Playback goes on from a hold: the playing clips that waited on its frame start now, and the cursor moves past them.
+    const startHeldVoices = (hold: EffectiveHold) => {
+      const { reverseRate, shuttleBaseRate, fps } = useVideoStore.getState()
+      if (reverseRate > 0 || shuttleBaseRate !== null) return
+      for (const clip of voicesAfterHold(useVoiceStore.getState().clips, hold, fps)) {
+        voiceCursorRef.current = Math.max(voiceCursorRef.current, clip.startTime)
+        if (playStartRef.current?.id === clip.id) continue
+        startPlayingVoice(clip)
+      }
+    }
+    // Starts the playing clips between the voice cursor and `end`, then moves the cursor there. At a hold, clips waiting on it are left for after it.
+    const startVoicesThrough = (clips: VoiceClip[], end: number, atHold: boolean) => {
+      const { fps } = useVideoStore.getState()
+      const advance = advanceVoice(clips, voiceCursorRef.current, end, playStartRef.current, atHold ? fps : undefined)
       voiceCursorRef.current = advance.cursor
       if (advance.clearSkip) playStartRef.current = null
-      advance.start.forEach((clip) => startPlayingVoice(clip.id))
+      advance.start.forEach((clip) => startPlayingVoice(clip))
     }
     const forwardPlayback = () => {
       const { reverseRate, shuttleBaseRate } = useVideoStore.getState()
@@ -122,7 +138,8 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       const { clips } = useVoiceStore.getState()
       const { fps } = useVideoStore.getState()
       const holds = playerHolds(useDrawingStore.getState().annotations, clips, fps)
-      startVoicesThrough(clips, voiceFrameEnd(holds, triggeredFreezesRef.current, voiceCursorRef.current, video.currentTime))
+      const end = voiceFrameEnd(holds, triggeredFreezesRef.current, voiceCursorRef.current, video.currentTime)
+      startVoicesThrough(clips, end, end < video.currentTime)
       return hasVoiceAhead(clips, voiceCursorRef.current)
     })
     const watchVoiceFrames = () => {
@@ -131,6 +148,13 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
     const stopHoldVoice = () => {
       holdVoiceStopRef.current?.()
       holdVoiceStopRef.current = null
+    }
+    // Playback goes on from the hold: a take piece's voice carries on into its contiguous next piece, any other is cut.
+    const endHoldVoice = (hold: EffectiveHold | null) => {
+      const { clips } = useVoiceStore.getState()
+      const voice = hold?.voiceId ? clips.find((c) => c.id === hold.voiceId) : undefined
+      if (voice && takeSuccessor(clips, voice)) holdVoiceStopRef.current = null
+      else stopHoldVoice()
     }
 
     // Holds the video on a freeze's frame, then resumes once its time is up.
@@ -142,11 +166,19 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         video.currentTime = hold.time
       }
       if (!video.paused) video.pause()
-      if (hold.voiceId && !takeRunning()) {
-        const stop = playVoice(hold.voiceId, () => {
-          if (holdVoiceStopRef.current === stop) holdVoiceStopRef.current = null
-        }, 'hold')
-        holdVoiceStopRef.current = stop
+      heldRef.current = hold
+      const voice = hold.voiceId ? useVoiceStore.getState().clips.find((c) => c.id === hold.voiceId) : undefined
+      if (voice && !takeRunning()) {
+        // onEnd can run before the stop function is returned, when there is no audio to play.
+        let stop: (() => void) | null = null
+        let ended = false
+        const onEnd = () => {
+          ended = true
+          if (stop && holdVoiceStopRef.current === stop) holdVoiceStopRef.current = null
+        }
+        // A take piece's voice may carry on over the moving video after the hold: it ducks the game sound like a playing clip.
+        stop = voice.take ? duck.play(voice, 'hold', onEnd) : playVoiceClip(voice, onEnd, 'hold')
+        if (!ended) holdVoiceStopRef.current = stop
       }
       freezeTimeoutRef.current = setTimeout(() => {
         freezeTimeoutRef.current = null
@@ -201,7 +233,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
           }
         }
         // A clip past the hold starts after it, when playback crosses it again.
-        if (reverseRate === 0 && shuttleBaseRate === null) startVoicesThrough(clips, fired?.time ?? curTime)
+        if (reverseRate === 0 && shuttleBaseRate === null) startVoicesThrough(clips, fired?.time ?? curTime, fired !== null)
         // After the clip: both sound, as in the export.
         if (fired) startHold(fired)
       }
@@ -270,8 +302,13 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
     const handlePlay = () => {
       setIsPlaying(true)
       useVideoStore.getState().setPendingPreview(null)
-      if (isFreezeResumeRef.current) isFreezeResumeRef.current = false
-      else startVoiceOnFrame()
+      const held = heldRef.current
+      heldRef.current = null
+      const resumed = isFreezeResumeRef.current
+      isFreezeResumeRef.current = false
+      // Going on from a hold (its own resume, or Play during it) starts the clips that waited on its frame.
+      if (held && (resumed || freezeTimeoutRef.current)) startHeldVoices(held)
+      else if (!resumed) startVoiceOnFrame()
       watchVoiceFrames()
       if (freezeTimeoutRef.current) {
         // Play during a hold cuts it short and plays on, as a pause during
@@ -279,7 +316,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         clearTimeout(freezeTimeoutRef.current)
         freezeTimeoutRef.current = null
         useVideoStore.getState().endAutoHold()
-        stopHoldVoice()
+        endHoldVoice(held)
       }
       const timing = useVideoStore.getState().freezeTiming
       if (!timing) return
@@ -327,6 +364,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         useVideoStore.getState().endSlowRecording()
         stopVoice()
         playStartRef.current = null
+        heldRef.current = null
       }
     }
     const handleEnded = () => {
@@ -367,6 +405,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         freezeTimeoutRef.current = null
         useVideoStore.getState().clearAutoHold()
         stopHoldVoice()
+        heldRef.current = null
       }
       const shuttleBegan = state.shuttleBaseRate !== null && prev.shuttleBaseRate === null
       if ((state.reverseRate > 0 && prev.reverseRate === 0) || shuttleBegan) {

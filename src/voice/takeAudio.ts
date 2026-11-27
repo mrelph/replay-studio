@@ -4,6 +4,14 @@ import { startVoiceRecorder, type VoiceRecorder, type VoiceRecorderDeps } from '
 export const TAKE_CLOCK_OFFSET_SECONDS = -0.091
 const FADE_SECONDS = 0.005
 
+function resumeContext(ctx: AudioContext): void {
+  try {
+    Promise.resolve(ctx.resume?.()).catch(() => {})
+  } catch {
+    /* a context that cannot resume plays nothing */
+  }
+}
+
 export interface TakeRecorder extends VoiceRecorder {
   now(): number
 }
@@ -29,7 +37,9 @@ export async function startTakeRecorder(
   try {
     ctx = (deps.createContext ?? (() => new AudioContext()))()
     destination = ctx.createMediaStreamDestination()
+    destination.channelCount = 1
     ctx.createMediaStreamSource(mic).connect(destination)
+    resumeContext(ctx)
   } catch (err) {
     releaseMic()
     closeContext()
@@ -91,6 +101,7 @@ const playing = new Set<() => void>()
 
 function getPlaybackContext(): AudioContext {
   if (!playbackContext) playbackContext = (contextFactory ?? (() => new AudioContext()))()
+  resumeContext(playbackContext)
   return playbackContext
 }
 
@@ -123,7 +134,12 @@ export function decodeTakeAudio(key: string, blob: Blob): Promise<AudioBuffer | 
     .then((data) => ctx.decodeAudioData(data))
     .then(
       (decoded) => {
-        const buffer = toMono(ctx, decoded)
+        let buffer: AudioBuffer
+        try {
+          buffer = toMono(ctx, decoded)
+        } catch {
+          return null
+        }
         if (started === generation) buffers.set(key, buffer)
         return buffer
       },
@@ -152,6 +168,7 @@ export function playTakeRange(
   const buffer = buffers.get(key)
   if (!buffer || !playbackContext) return null
   const ctx = playbackContext
+  resumeContext(ctx)
   const source = ctx.createBufferSource()
   source.buffer = buffer
   const gain = ctx.createGain()
@@ -161,9 +178,10 @@ export function playTakeRange(
   const startAt = ctx.currentTime
   let endAt = startAt + duration
   let finished = false
+  let stoppedAt: number | null = null
 
-  const scheduleEnd = () => {
-    gain.gain.setValueAtTime(1, Math.max(startAt + FADE_SECONDS, endAt - FADE_SECONDS))
+  const scheduleEnd = (fullFrom = startAt + FADE_SECONDS) => {
+    gain.gain.setValueAtTime(1, Math.max(fullFrom, endAt - FADE_SECONDS))
     gain.gain.linearRampToValueAtTime(0, endAt)
     source.stop(endAt)
   }
@@ -176,6 +194,7 @@ export function playTakeRange(
   const stop = () => {
     if (finished) return
     const now = ctx.currentTime
+    stoppedAt = now
     gain.gain.cancelScheduledValues(now)
     gain.gain.setValueAtTime(gain.gain.value, now)
     gain.gain.linearRampToValueAtTime(0, now + FADE_SECONDS)
@@ -198,10 +217,16 @@ export function playTakeRange(
     stop,
     extend: (next: number) => {
       if (finished) return
-      gain.gain.cancelScheduledValues(Math.max(startAt + FADE_SECONDS, endAt - FADE_SECONDS))
-      endAt = startAt + next
-      scheduleEnd()
+      const now = ctx.currentTime
+      const value = gain.gain.value
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setValueAtTime(value, now)
+      // Back to full from wherever the gain is: the start ramp's own end, or one fade from now inside a fade-out.
+      const full = now < startAt + FADE_SECONDS ? startAt + FADE_SECONDS : value < 1 ? now + FADE_SECONDS : now
+      if (full > now) gain.gain.linearRampToValueAtTime(1, full)
+      endAt = Math.max(startAt + next, full + FADE_SECONDS)
+      scheduleEnd(full)
     },
-    position: () => offset + Math.min(Math.max(ctx.currentTime - startAt, 0), endAt - startAt),
+    position: () => offset + Math.min(Math.max((stoppedAt ?? ctx.currentTime) - startAt, 0), endAt - startAt),
   }
 }

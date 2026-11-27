@@ -2,14 +2,19 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { Annotation } from '@/stores/drawingStore'
 import type { VoiceClip } from '@/types/voice'
 import { timeForFrame } from '@/utils/frames'
-import { clearVoiceAudio, setVoiceAudio } from './voiceAudio'
+import { toast } from '@/components/ui/Toast'
+import { useVoiceStore } from '@/stores/voiceStore'
+import { clearVoiceAudio, setVoiceAudio, voiceAudioUrl } from './voiceAudio'
+import { decodeTakeAudio, playTakeRange } from './takeAudio'
 import {
   advanceVoice,
   createFrameLoop,
   createPlayingVoiceDuck,
+  decodeTakes,
   effectiveHolds,
   hasVoiceAhead,
-  playVoice,
+  holdIdAt,
+  playVoiceClip,
   stopVoice,
   voiceCrossed,
   voiceFrameEnd,
@@ -18,6 +23,9 @@ import {
   voicesToStart,
   setVoicePlayerFactory,
 } from './voicePlayback'
+
+vi.mock('@/components/ui/Toast', () => ({ toast: vi.fn() }))
+vi.mock('./takeAudio', () => ({ playTakeRange: vi.fn(), decodeTakeAudio: vi.fn() }))
 
 const fps = 30000 / 1001
 const t = timeForFrame(150, fps)
@@ -258,7 +266,9 @@ class FakeAudio extends EventTarget {
   }
 }
 
-describe('playVoice', () => {
+describe('playVoiceClip', () => {
+  const v = (id: string) => clip(id, 0, 1, false)
+
   beforeEach(() => {
     let n = 0
     URL.createObjectURL = vi.fn(() => `blob:voice-${++n}`)
@@ -277,8 +287,9 @@ describe('playVoice', () => {
 
   it('plays the clip and stops when asked', () => {
     const onEnd = vi.fn()
-    const stop = playVoice('v1', onEnd)
+    const stop = playVoiceClip(v('v1'), onEnd)
     expect(FakeAudio.made).toHaveLength(1)
+    expect(FakeAudio.made[0].src).toBe(voiceAudioUrl('v1'))
     expect(FakeAudio.made[0].paused).toBe(false)
     stop()
     expect(FakeAudio.made[0].paused).toBe(true)
@@ -289,8 +300,8 @@ describe('playVoice', () => {
 
   it('plays one clip at a time', () => {
     const first = vi.fn()
-    playVoice('v1', first)
-    playVoice('v2')
+    playVoiceClip(v('v1'), first)
+    playVoiceClip(v('v2'))
     expect(FakeAudio.made[0].paused).toBe(true)
     expect(first).toHaveBeenCalledTimes(1)
     expect(FakeAudio.made[1].paused).toBe(false)
@@ -298,10 +309,10 @@ describe('playVoice', () => {
 
   it('reports the natural end, and stopVoice stops the current clip', () => {
     const onEnd = vi.fn()
-    playVoice('v1', onEnd)
+    playVoiceClip(v('v1'), onEnd)
     FakeAudio.made[0].dispatchEvent(new Event('ended'))
     expect(onEnd).toHaveBeenCalledTimes(1)
-    playVoice('v2')
+    playVoiceClip(v('v2'))
     stopVoice()
     expect(FakeAudio.made[1].paused).toBe(true)
   })
@@ -309,8 +320,8 @@ describe('playVoice', () => {
   it('lets playing clips overlap, each ending on its own', () => {
     const first = vi.fn()
     const second = vi.fn()
-    playVoice('v1', first, 'play')
-    playVoice('v2', second, 'play')
+    playVoiceClip(v('v1'), first, 'play')
+    playVoiceClip(v('v2'), second, 'play')
     expect(FakeAudio.made.map((a) => a.paused)).toEqual([false, false])
     FakeAudio.made[0].dispatchEvent(new Event('ended'))
     expect(first).toHaveBeenCalledTimes(1)
@@ -318,13 +329,13 @@ describe('playVoice', () => {
   })
 
   it('a hold voice or a preview leaves the playing clips sounding; each replaces its own channel only', () => {
-    playVoice('v1', undefined, 'play')
-    playVoice('v2', undefined, 'hold')
-    playVoice('v1', undefined, 'preview')
+    playVoiceClip(v('v1'), undefined, 'play')
+    playVoiceClip(v('v2'), undefined, 'hold')
+    playVoiceClip(v('v1'), undefined, 'preview')
     expect(FakeAudio.made.map((a) => a.paused)).toEqual([false, false, false])
-    playVoice('v2', undefined, 'hold')
+    playVoiceClip(v('v2'), undefined, 'hold')
     expect(FakeAudio.made.map((a) => a.paused)).toEqual([false, true, false, false])
-    playVoice('v2')
+    playVoiceClip(v('v2'))
     expect(FakeAudio.made.map((a) => a.paused)).toEqual([false, true, true, false, false])
     stopVoice('preview')
     expect(FakeAudio.made[4].paused).toBe(true)
@@ -333,9 +344,9 @@ describe('playVoice', () => {
 
   it('stopVoice with no channel stops every clip', () => {
     const ends = [vi.fn(), vi.fn(), vi.fn()]
-    playVoice('v1', ends[0], 'play')
-    playVoice('v2', ends[1], 'play')
-    playVoice('v1', ends[2], 'hold')
+    playVoiceClip(v('v1'), ends[0], 'play')
+    playVoiceClip(v('v2'), ends[1], 'play')
+    playVoiceClip(v('v1'), ends[2], 'hold')
     stopVoice()
     expect(FakeAudio.made.every((a) => a.paused)).toBe(true)
     ends.forEach((end) => expect(end).toHaveBeenCalledTimes(1))
@@ -344,8 +355,8 @@ describe('playVoice', () => {
   it('keeps the game sound ducked while any playing clip sounds', () => {
     const video = { volume: 0.8 }
     const duck = createPlayingVoiceDuck(video, () => 0.8, () => 0.25)
-    duck.play('v1')
-    duck.play('v2')
+    duck.play(v('v1'))
+    duck.play(v('v2'))
     expect(video.volume).toBeCloseTo(0.2, 9)
     FakeAudio.made[0].dispatchEvent(new Event('ended'))
     expect(video.volume).toBeCloseTo(0.2, 9)
@@ -357,8 +368,8 @@ describe('playVoice', () => {
     const video = { volume: 1 }
     let volume = 1
     const duck = createPlayingVoiceDuck(video, () => volume, () => 0.25)
-    duck.play('v1')
-    duck.play('v2')
+    duck.play(v('v1'))
+    duck.play(v('v2'))
     volume = 0.5
     duck.volumeChanged()
     expect(video.volume).toBe(0.125)
@@ -370,8 +381,273 @@ describe('playVoice', () => {
 
   it('ends at once when the clip has no audio', () => {
     const onEnd = vi.fn()
-    playVoice('missing', onEnd)
+    playVoiceClip(v('missing'), onEnd)
     expect(FakeAudio.made).toHaveLength(0)
     expect(onEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+const piece = (id: string, takeId: string, offset: number, duration: number, frozen = false, startTime = offset, hold?: number): VoiceClip => ({
+  id,
+  startTime,
+  duration,
+  frozen,
+  mime: 'audio/webm',
+  take: hold === undefined ? { id: takeId, offset } : { id: takeId, offset, hold },
+})
+
+describe('the hold rule', () => {
+  const frameStart = timeForFrame(150, fps)
+  const holdTime = frameStart + 0.4 / fps
+  const onHold = clip('on', holdTime, 1, false)
+  const earlier = clip('earlier', frameStart, 1, false)
+
+  it('voicesToStart and voiceToStart leave a playing clip at the hold time on its frame until after the hold', () => {
+    expect(voicesToStart([earlier, onHold], holdTime - 0.5, holdTime + 0.2, holdTime, null, fps).map((c) => c.id)).toEqual(['earlier'])
+    expect(voiceToStart([onHold], holdTime - 0.5, holdTime + 0.2, holdTime, null, fps)).toBeUndefined()
+    // Without fps, as release 1.
+    expect(voicesToStart([earlier, onHold], holdTime - 0.5, holdTime + 0.2, holdTime, null).map((c) => c.id)).toEqual(['earlier', 'on'])
+  })
+
+  it('advanceVoice leaves the cursor so the clip starts once playback resumes from the hold', () => {
+    const tick = advanceVoice([earlier, onHold], holdTime - 0.5, holdTime, null, fps)
+    expect(tick.start.map((c) => c.id)).toEqual(['earlier'])
+    expect(tick.cursor).toBeLessThan(holdTime)
+    const resumed = advanceVoice([earlier, onHold], tick.cursor, holdTime + 0.25, null, fps)
+    expect(resumed.start.map((c) => c.id)).toEqual(['on'])
+    expect(advanceVoice([earlier, onHold], resumed.cursor, holdTime + 0.5, null, fps).start).toEqual([])
+  })
+
+  it('advanceVoice with no clip waiting on the hold moves the cursor to the end', () => {
+    expect(advanceVoice([earlier], holdTime - 0.5, holdTime, null, fps)).toEqual({ start: [earlier], cursor: holdTime, clearSkip: false })
+  })
+
+  it('voiceOnFrame skips a playing clip that waits on an untriggered hold of its frame', () => {
+    const hold = { id: holdIdAt(holdTime, fps), time: holdTime, seconds: 2 }
+    expect(voiceOnFrame([onHold], frameStart, fps, [hold], new Set())).toBeUndefined()
+    expect(voiceOnFrame([onHold], frameStart, fps, [hold], new Set([hold.id]))?.id).toBe('on')
+    expect(voiceOnFrame([onHold], frameStart, fps)?.id).toBe('on')
+    // A hold later in the frame than the clip does not hold it back.
+    expect(voiceOnFrame([earlier], frameStart, fps, [hold], new Set())?.id).toBe('earlier')
+    // Nor one behind the playhead, which playback from here never fires.
+    expect(voiceOnFrame([onHold], holdTime + 0.1 / fps, fps, [hold], new Set())?.id).toBe('on')
+  })
+})
+
+describe('effectiveHolds with take pieces', () => {
+  it('a frozen take piece holds for take.hold, not its duration', () => {
+    const holds = effectiveHolds([], [piece('f', 'T', 0, 3, true, t, 1.2)], fps)
+    expect(holds).toEqual([expect.objectContaining({ time: t, seconds: 1.2, voiceId: 'f' })])
+  })
+})
+
+interface FakeRange {
+  key: string
+  offset: number
+  duration: number
+  onEnd?: () => void
+  pos: number
+  stop: ReturnType<typeof vi.fn>
+  extend: ReturnType<typeof vi.fn>
+}
+
+describe('playVoiceClip with take pieces', () => {
+  let ranges: FakeRange[]
+
+  beforeEach(() => {
+    ranges = []
+    vi.mocked(playTakeRange).mockReset()
+    vi.mocked(playTakeRange).mockImplementation((key, offset, duration, onEnd) => {
+      const range: FakeRange = {
+        key,
+        offset,
+        duration,
+        onEnd,
+        pos: offset,
+        stop: vi.fn(() => range.onEnd?.()),
+        extend: vi.fn(),
+      }
+      ranges.push(range)
+      return { stop: range.stop, extend: range.extend, position: () => range.pos }
+    })
+    vi.mocked(decodeTakeAudio).mockReset()
+    vi.mocked(decodeTakeAudio).mockResolvedValue({} as AudioBuffer)
+    vi.mocked(toast).mockClear()
+    useVoiceStore.setState({ clips: [] })
+  })
+
+  afterEach(() => {
+    stopVoice()
+    useVoiceStore.setState({ clips: [] })
+    clearVoiceAudio()
+  })
+
+  it('plays the piece range of its take recording', () => {
+    playVoiceClip(piece('p', 'T', 6, 2))
+    expect(playTakeRange).toHaveBeenCalledWith('T', 6, 2, expect.any(Function))
+  })
+
+  it('extends the sounding source when the next piece begins within the seam tolerance', () => {
+    const a = piece('a', 'T', 0, 3)
+    const b = piece('b', 'T', 3, 3)
+    useVoiceStore.setState({ clips: [a, b] })
+    playVoiceClip(a, undefined, 'play')
+    ranges[0].pos = 2.9
+    playVoiceClip(b, undefined, 'play')
+    expect(ranges).toHaveLength(1)
+    expect(ranges[0].extend).toHaveBeenCalledWith(6)
+    expect(ranges[0].stop).not.toHaveBeenCalled()
+  })
+
+  it('restarts at the next piece when the source is further than the tolerance away', () => {
+    const a = piece('a', 'T', 0, 3)
+    const b = piece('b', 'T', 3, 3)
+    useVoiceStore.setState({ clips: [a, b] })
+    const aEnd = vi.fn()
+    playVoiceClip(a, aEnd, 'play')
+    ranges[0].pos = 2.0
+    playVoiceClip(b, undefined, 'play')
+    expect(ranges[0].stop).toHaveBeenCalled()
+    expect(aEnd).toHaveBeenCalledTimes(1)
+    expect(ranges).toHaveLength(2)
+    expect(ranges[1]).toMatchObject({ key: 'T', offset: 3, duration: 3 })
+  })
+
+  it('plays a piece with a contiguous successor 0.25 s past its end; one without stops at its end', () => {
+    const a = piece('a', 'T', 0, 3)
+    const b = piece('b', 'T', 3, 3)
+    useVoiceStore.setState({ clips: [a, b] })
+    playVoiceClip(a, undefined, 'play')
+    expect(ranges[0].duration).toBeCloseTo(3.25, 9)
+    // A late start of b still meets a's source sounding.
+    ranges[0].pos = 3.2
+    playVoiceClip(b, undefined, 'play')
+    expect(ranges).toHaveLength(1)
+    expect(ranges[0].extend).toHaveBeenCalledWith(6)
+    stopVoice()
+    playVoiceClip(b, undefined, 'play')
+    expect(ranges[1].duration).toBe(3)
+  })
+
+  it('a source already at its scheduled end is not extended: the next piece starts its own', () => {
+    const a = piece('a', 'T', 0, 3)
+    const b = piece('b', 'T', 3.2, 3)
+    useVoiceStore.setState({ clips: [a] })
+    playVoiceClip(a, undefined, 'play')
+    ranges[0].pos = 3
+    playVoiceClip(b, undefined, 'play')
+    expect(ranges[0].extend).not.toHaveBeenCalled()
+    expect(ranges).toHaveLength(2)
+  })
+
+  it('a piece of another take or a release 1 clip never extends a sounding source', () => {
+    URL.createObjectURL = vi.fn(() => 'blob:voice')
+    FakeAudio.made = []
+    setVoicePlayerFactory((url) => new FakeAudio(url) as unknown as HTMLAudioElement)
+    setVoiceAudio('r1', new Blob(['1']))
+    playVoiceClip(piece('a', 'T', 0, 3), undefined, 'play')
+    ranges[0].pos = 3
+    playVoiceClip(piece('x', 'U', 3, 3), undefined, 'play')
+    playVoiceClip(clip('r1', 3, 1, false), undefined, 'play')
+    expect(ranges[0].extend).not.toHaveBeenCalled()
+    expect(ranges[0].stop).not.toHaveBeenCalled()
+    expect(ranges).toHaveLength(2)
+    expect(FakeAudio.made).toHaveLength(1)
+    setVoicePlayerFactory(null)
+  })
+
+  it('a frozen piece on the hold channel carries on into the playing piece; stopping the hold then leaves it sounding', () => {
+    const f = piece('f', 'T', 0, 2, true, 5, 2)
+    const p = piece('p', 'T', 2, 3, false, 5)
+    useVoiceStore.setState({ clips: [f, p] })
+    const stopHold = playVoiceClip(f, undefined, 'hold')
+    ranges[0].pos = 2
+    playVoiceClip(p, undefined, 'play')
+    stopHold()
+    stopVoice('hold')
+    expect(ranges[0].stop).not.toHaveBeenCalled()
+    expect(ranges[0].extend).toHaveBeenCalledWith(5)
+    stopVoice('play')
+    expect(ranges[0].stop).toHaveBeenCalled()
+  })
+
+  it('a new hold voice of the same take extends a run without stopping it', () => {
+    const p = piece('p', 'T', 0, 3, false, 0)
+    const g = piece('g', 'T', 3, 1, true, 3, 1)
+    useVoiceStore.setState({ clips: [p, g] })
+    playVoiceClip(p, undefined, 'play')
+    ranges[0].pos = 3.1
+    playVoiceClip(g, undefined, 'hold')
+    expect(ranges).toHaveLength(1)
+    expect(ranges[0].stop).not.toHaveBeenCalled()
+  })
+
+  it('every piece of a run ends when its source ends', () => {
+    const a = piece('a', 'T', 0, 3)
+    const b = piece('b', 'T', 3, 3)
+    useVoiceStore.setState({ clips: [a, b] })
+    const ends = [vi.fn(), vi.fn()]
+    playVoiceClip(a, ends[0], 'play')
+    ranges[0].pos = 3
+    playVoiceClip(b, ends[1], 'play')
+    expect(ends[0]).not.toHaveBeenCalled()
+    ranges[0].onEnd?.()
+    ends.forEach((end) => expect(end).toHaveBeenCalledTimes(1))
+  })
+
+  it('stopVoice stops take sources', () => {
+    playVoiceClip(piece('a', 'T', 0, 3), undefined, 'play')
+    playVoiceClip(piece('b', 'U', 0, 1, true, 0, 1), undefined, 'hold')
+    stopVoice()
+    expect(ranges.every((r) => r.stop.mock.calls.length === 1)).toBe(true)
+  })
+
+  it('a piece whose take is not decoded plays nothing; a failed decode toasts once', async () => {
+    vi.mocked(playTakeRange).mockReturnValue(null)
+    vi.mocked(decodeTakeAudio).mockResolvedValue(null)
+    setVoiceAudio('T', new Blob(['t']))
+    const onEnd = vi.fn()
+    playVoiceClip(piece('a', 'T', 0, 3), onEnd, 'play')
+    playVoiceClip(piece('b', 'T', 3, 3), undefined, 'play')
+    expect(onEnd).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+    await Promise.resolve()
+    expect(toast).toHaveBeenCalledWith('error', "This take's audio could not be read")
+    expect(toast).toHaveBeenCalledTimes(1)
+  })
+
+  it('decodeTakes decodes each take recording once', async () => {
+    setVoiceAudio('T', new Blob(['t']))
+    setVoiceAudio('r1', new Blob(['r']))
+    decodeTakes([piece('a', 'T', 0, 3), piece('b', 'T', 3, 3), clip('r1', 0, 1, false)])
+    expect(decodeTakeAudio).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(decodeTakeAudio).mock.calls[0][0]).toBe('T')
+  })
+
+  it('the duck holds while a take run sounds on the play or hold channel and restores once at its end', () => {
+    const f = piece('f', 'T', 0, 2, true, 5, 2)
+    const p = piece('p', 'T', 2, 3, false, 5)
+    useVoiceStore.setState({ clips: [f, p] })
+    let volume = 0.8
+    const writes: number[] = []
+    const video = {
+      get volume() {
+        return volume
+      },
+      set volume(value: number) {
+        volume = value
+        writes.push(value)
+      },
+    }
+    const duck = createPlayingVoiceDuck(video, () => 0.8, () => 0.25)
+    duck.play(f, 'hold')
+    expect(video.volume).toBeCloseTo(0.2, 9)
+    ranges[0].pos = 2
+    duck.play(p)
+    expect(ranges).toHaveLength(1)
+    expect(video.volume).toBeCloseTo(0.2, 9)
+    ranges[0].onEnd?.()
+    expect(video.volume).toBe(0.8)
+    expect(writes.filter((w) => w === 0.8)).toHaveLength(1)
   })
 })
