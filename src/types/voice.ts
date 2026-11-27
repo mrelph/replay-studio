@@ -4,6 +4,7 @@ export interface VoiceClip {
   duration: number
   frozen: boolean
   mime: string
+  take?: { id: string; offset: number; hold?: number }
 }
 
 export type VoiceDuck = 'low' | 'off' | 'full'

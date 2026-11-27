@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { useDrawingStore, registerUndoExtra } from './drawingStore'
 import { useVideoStore } from './videoStore'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
-import { frozenVoiceAt } from '@/utils/voiceClips'
+import { frozenVoiceAt, takeRange, voiceAudioKey } from '@/utils/voiceClips'
 import { setVoiceAudio } from '@/voice/voiceAudio'
 
 const DUCK_KEY = 'replay-studio-voice-duck'
@@ -42,7 +42,9 @@ interface VoiceState {
   selectedId: string | null
   duck: VoiceDuck
   add: (clip: VoiceClip, audio: Blob) => void
+  addTake: (pieces: VoiceClip[], audio: Blob) => void
   remove: (id: string) => void
+  removeTake: (takeId: string) => void
   select: (id: string | null) => void
   setDuck: (duck: VoiceDuck) => void
   replaceAll: (clips: VoiceClip[]) => void
@@ -64,6 +66,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
       set({ clips, selectedId: replaced && state.selectedId === replaced.id ? null : state.selectedId })
     }),
 
+  addTake: (pieces, audio) =>
+    afterRestore(() => {
+      if (pieces.length === 0) return
+      const state = get()
+      const { start, end } = takeRange(pieces)
+      const overlaps = (c: VoiceClip) => (c.frozen ? c.startTime >= start && c.startTime <= end : c.startTime <= end && c.startTime + c.duration >= start)
+      const dropped = state.clips.filter(overlaps)
+      useDrawingStore.getState().saveState()
+      setVoiceAudio(voiceAudioKey(pieces[0]), audio)
+      const kept = state.clips.filter((c) => !overlaps(c))
+      const clips = [...kept, ...pieces].sort((a, b) => a.startTime - b.startTime)
+      set({ clips, selectedId: dropped.some((c) => c.id === state.selectedId) ? null : state.selectedId })
+    }),
+
   remove: (id) =>
     afterRestore(() => {
       const state = get()
@@ -72,6 +88,18 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
       set({
         clips: state.clips.filter((c) => c.id !== id),
         selectedId: state.selectedId === id ? null : state.selectedId,
+      })
+    }),
+
+  removeTake: (takeId) =>
+    afterRestore(() => {
+      const state = get()
+      const gone = state.clips.filter((c) => c.take?.id === takeId)
+      if (gone.length === 0) return
+      useDrawingStore.getState().saveState()
+      set({
+        clips: state.clips.filter((c) => c.take?.id !== takeId),
+        selectedId: gone.some((c) => c.id === state.selectedId) ? null : state.selectedId,
       })
     }),
 

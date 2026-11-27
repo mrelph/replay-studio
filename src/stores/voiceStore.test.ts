@@ -137,6 +137,92 @@ describe('voice store undo', () => {
   })
 })
 
+const piece = (id: string, startTime: number, duration: number, frozen: boolean, offset = 0, hold?: number): VoiceClip => ({
+  id,
+  startTime,
+  duration,
+  frozen,
+  mime: 'audio/webm',
+  take: { id: 'take-1', offset, ...(hold === undefined ? {} : { hold }) },
+})
+const threePieces = () => [piece('p1', 4, 3, true, 0, 1), piece('p2', 4, 2, false, 1), piece('p3', 9, 2, true, 3, 1)]
+
+describe('voice store takes', () => {
+  it('addTake removes overlapped clips, keeps the rest, and undoes in one step', () => {
+    const store = useVoiceStore.getState()
+    store.replaceAll([
+      clip('partial', 3, false),
+      clip('frozenIn', 6),
+      { ...piece('old', 8, 1, true, 0, 1), take: { id: 'old-take', offset: 0, hold: 1 } },
+      { id: 'before', startTime: 1, duration: 1, frozen: false, mime: 'audio/webm' },
+      clip('after', 9.5, false),
+    ])
+    const before = useVoiceStore.getState().clips
+    store.addTake(threePieces(), blob('t'))
+    expect(ids()).toEqual(['before', 'p1', 'p2', 'p3', 'after'])
+    undo()
+    expect(useVoiceStore.getState().clips).toEqual(before)
+  })
+
+  it('addTake stores the blob once under the take id', () => {
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    expect(getVoiceAudio('take-1')).toBeDefined()
+    expect(getVoiceAudio('p1')).toBeUndefined()
+  })
+
+  it('keeps pieces that share a start time in the order given', () => {
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    expect(ids()).toEqual(['p1', 'p2', 'p3'])
+  })
+
+  it('removing one piece leaves the others and the recording', () => {
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    useVoiceStore.getState().remove('p2')
+    expect(ids()).toEqual(['p1', 'p3'])
+    expect(getVoiceAudio('take-1')).toBeDefined()
+  })
+
+  it('removeTake removes every piece in one undo step and clears the selection', () => {
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    useVoiceStore.getState().add(clip('other', 15, false), blob('o'))
+    useVoiceStore.getState().select('p2')
+    const depth = useDrawingStore.getState().undoStack.length
+    useVoiceStore.getState().removeTake('take-1')
+    expect(ids()).toEqual(['other'])
+    expect(useVoiceStore.getState().selectedId).toBeNull()
+    expect(useDrawingStore.getState().undoStack.length).toBe(depth + 1)
+    undo()
+    expect(ids()).toEqual(['p1', 'p2', 'p3', 'other'])
+    expect(getVoiceAudio('take-1')).toBeDefined()
+  })
+
+  it('removeTake keeps an unrelated selection and ignores an unknown take', () => {
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    useVoiceStore.getState().add(clip('other', 15, false), blob('o'))
+    useVoiceStore.getState().select('other')
+    const depth = useDrawingStore.getState().undoStack.length
+    useVoiceStore.getState().removeTake('nope')
+    expect(useDrawingStore.getState().undoStack.length).toBe(depth)
+    useVoiceStore.getState().removeTake('take-1')
+    expect(useVoiceStore.getState().selectedId).toBe('other')
+  })
+
+  it('addTake with no pieces does nothing', () => {
+    useVoiceStore.getState().addTake([], blob('x'))
+    expect(useDrawingStore.getState().undoStack.length).toBe(0)
+    expect(ids()).toEqual([])
+  })
+
+  it('addTake is dropped when another project loads first', async () => {
+    useDrawingStore.setState({ isRestoring: true })
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    useVoiceStore.getState().replaceAll([clip('n', 2)])
+    useDrawingStore.setState({ isRestoring: false })
+    await Promise.resolve()
+    expect(ids()).toEqual(['n'])
+  })
+})
+
 describe('duck setting', () => {
   it('persists and does not push history', () => {
     useVoiceStore.getState().setDuck('off')

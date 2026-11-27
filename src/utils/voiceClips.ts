@@ -3,6 +3,8 @@ import { frameIndexAt } from '@/utils/frames'
 
 export const MIN_VOICE_SECONDS = 0.3
 export const MAX_VOICE_SECONDS = 120
+export const MIN_TAKE_HOLD_SECONDS = 0.2
+export const MAX_TAKE_SECONDS = 600
 export const DUCK_GAIN: Record<VoiceDuck, number> = { low: 0.25, off: 0, full: 1 }
 
 let counter = 0
@@ -10,6 +12,25 @@ let counter = 0
 export function newVoiceClipId(): string {
   counter += 1
   return `voice-${Date.now().toString(36)}-${counter}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+export function voiceAudioKey(clip: VoiceClip): string {
+  return clip.take?.id ?? clip.id
+}
+
+export function voiceHoldSeconds(clip: VoiceClip): number {
+  return clip.take?.hold ?? clip.duration
+}
+
+/** The span of a take's pieces: frozen pieces count at their start, playing pieces to their end. */
+export function takeRange(pieces: VoiceClip[]): { start: number; end: number } {
+  let start = Infinity
+  let end = -Infinity
+  for (const piece of pieces) {
+    start = Math.min(start, piece.startTime)
+    end = Math.max(end, piece.frozen ? piece.startTime : piece.startTime + piece.duration)
+  }
+  return { start, end }
 }
 
 /** The frozen clip on `time`'s frame, if any. */
@@ -20,7 +41,7 @@ export function frozenVoiceAt(clips: VoiceClip[], time: number, fps: number): Vo
 
 /** Frozen clips as freeze entries for buildOutputTimeline. */
 export function voiceFreezes(clips: VoiceClip[]): { startTime: number; freezeDuration: number }[] {
-  return clips.filter((clip) => clip.frozen).map((clip) => ({ startTime: clip.startTime, freezeDuration: clip.duration }))
+  return clips.filter((clip) => clip.frozen).map((clip) => ({ startTime: clip.startTime, freezeDuration: voiceHoldSeconds(clip) }))
 }
 
 // Same rule as findFreezeCarrierAt; not imported because freezeFrame.ts pulls in fabric.
@@ -37,7 +58,8 @@ export function frameHoldSeconds(
   )
   const carrier = carriers.find((a) => a.toolType === 'freeze') ?? carriers[0]
   const carrierSeconds = carrier?.freezeDuration ?? 0
-  const voiceSeconds = frozenVoiceAt(clips, time, fps)?.duration ?? 0
+  const frozen = frozenVoiceAt(clips, time, fps)
+  const voiceSeconds = frozen ? voiceHoldSeconds(frozen) : 0
   return Math.max(carrierSeconds, voiceSeconds)
 }
 
@@ -47,10 +69,20 @@ export function sanitizeVoiceClips(value: unknown): VoiceClip[] {
   const clips: VoiceClip[] = []
   for (const entry of value) {
     if (!entry || typeof entry !== 'object') continue
-    const { id, startTime, duration, frozen, mime } = entry as Record<string, unknown>
+    const { id, startTime, duration, frozen, mime, take } = entry as Record<string, unknown>
     if (typeof id !== 'string' || id === '' || typeof mime !== 'string' || typeof frozen !== 'boolean') continue
     if (typeof startTime !== 'number' || !Number.isFinite(startTime) || startTime < 0) continue
     if (typeof duration !== 'number' || !Number.isFinite(duration)) continue
+    if (take !== undefined) {
+      if (!take || typeof take !== 'object') continue
+      const { id: takeId, offset, hold } = take as Record<string, unknown>
+      if (typeof takeId !== 'string' || takeId === '') continue
+      if (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0) continue
+      if (duration <= 0 || duration > MAX_TAKE_SECONDS + 1) continue
+      if (hold !== undefined && (typeof hold !== 'number' || !Number.isFinite(hold) || hold < 0 || hold > duration + 1e-6)) continue
+      clips.push({ id, startTime, duration, frozen, mime, take: hold === undefined ? { id: takeId, offset } : { id: takeId, offset, hold } })
+      continue
+    }
     if (duration < MIN_VOICE_SECONDS || duration > MAX_VOICE_SECONDS + 1) continue
     clips.push({ id, startTime, duration, frozen, mime })
   }
