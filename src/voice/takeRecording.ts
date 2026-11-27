@@ -1,0 +1,271 @@
+import { create } from 'zustand'
+import { toast } from '@/components/ui/Toast'
+import { useVideoStore } from '@/stores/videoStore'
+import { useDrawingStore } from '@/stores/drawingStore'
+import { useSpeedStore } from '@/stores/speedStore'
+import { useVoiceStore, voiceGeneration } from '@/stores/voiceStore'
+import { exportSpeedSteps } from '@/export/outputTimeline'
+import { frameIndexAt } from '@/utils/frames'
+import { MAX_TAKE_SECONDS, newVoiceClipId } from '@/utils/voiceClips'
+import { canStartRecording, frozenStartTime, inAutoHold, openMicrophone, setTakeRunningProbe, voiceRecordingRunning } from './voiceRecording'
+import { decodeTakeAudio, startTakeRecorder, type TakeRecorder } from './takeAudio'
+import { buildTakePieces, playOutSeconds, type TakeStop } from './takePieces'
+
+export type TakeEndReason = 'user' | 'seek' | 'reverse' | 'speed' | 'video-end' | 'limit' | 'microphone'
+
+const END_MESSAGES: Record<Exclude<TakeEndReason, 'user' | 'microphone'>, string> = {
+  seek: 'Take saved: it stopped because the playhead jumped',
+  reverse: 'Take saved: it stopped because reverse playback began',
+  speed: 'Take saved: it stopped because the playback speed changed',
+  'video-end': 'Take saved: it stopped at the end of the video',
+  limit: 'Take saved: it stopped at the 10-minute limit',
+}
+
+export const useTakeRecording = create<{ take: { startedAt: number } | null }>(() => ({ take: null }))
+
+type TakeRecorderFactory = (onEnded: () => void) => Promise<TakeRecorder>
+const defaultFactory: TakeRecorderFactory = (onEnded) => startTakeRecorder({ onEnded })
+let recorderFactory = defaultFactory
+
+/** Test seam: replaces the take's microphone recorder; null restores it. */
+export function setTakeRecorderFactory(factory: TakeRecorderFactory | null): void {
+  recorderFactory = factory ?? defaultFactory
+}
+
+interface ActiveTake {
+  recorder: TakeRecorder
+  video: HTMLVideoElement
+  startedPlayingAt: number | null
+  stops: TakeStop[]
+  /** The stop the coach is on now, not yet left. */
+  open: { time: number; arrivedAt: number } | null
+  /** On the recording's clock, when the player's own hold in progress began. */
+  holdBeganAt: number | null
+  detach: () => void
+}
+
+let phase: 'idle' | 'starting' | 'running' | 'ending' = 'idle'
+// Bumped by cancelTake: a start or an end begun before it must not land.
+let session = 0
+let active: ActiveTake | null = null
+
+/** True from the start of the microphone wait until the take's pieces are saved. */
+export function takeRunning(): boolean {
+  return phase !== 'idle'
+}
+
+setTakeRunningProbe(takeRunning)
+
+/** Export dialogs call this before starting: true (with a toast) while a take runs. */
+export function exportBlockedByTake(): boolean {
+  if (!takeRunning()) return false
+  toast('info', 'Stop the take before exporting')
+  return true
+}
+
+function attach(take: ActiveTake): () => void {
+  const { video, recorder } = take
+  const now = () => recorder.now()
+  const end = (reason: TakeEndReason) => void endTake(reason)
+  const openStop = (time: number, arrivedAt: number) => {
+    take.open = { time: frozenStartTime(time, useVideoStore.getState().fps), arrivedAt }
+    take.holdBeganAt = null
+  }
+  const closeStop = (leftByPlay: boolean) => {
+    if (!take.open) return
+    take.stops.push({ ...take.open, leftAt: now(), leftByPlay })
+    take.open = null
+  }
+  const atOutPoint = () => {
+    const { outPoint, isLooping, fps } = useVideoStore.getState()
+    return outPoint !== null && !isLooping && frameIndexAt(video.currentTime, fps) >= frameIndexAt(outPoint, fps)
+  }
+
+  const onPlay = () => {
+    closeStop(true)
+    take.holdBeganAt = null
+  }
+  const onPause = () => {
+    if (inAutoHold() || take.open) return
+    if (atOutPoint()) end('video-end')
+    else openStop(video.currentTime, take.holdBeganAt ?? now())
+  }
+  const onSeeking = () => {
+    const { fps, autoHold, inPoint, isLooping } = useVideoStore.getState()
+    const frame = frameIndexAt(video.currentTime, fps)
+    if (take.open) {
+      const at = frameIndexAt(take.open.time, fps)
+      // The same frame is the draw-frame snap; the next frame is a step forward.
+      if (frame === at) return
+      if (frame === at + 1) {
+        closeStop(false)
+        openStop(video.currentTime, now())
+        return
+      }
+      end('seek')
+      return
+    }
+    if (autoHold && inAutoHold() && frame === frameIndexAt(autoHold.time, fps)) return
+    if (atOutPoint() || (isLooping && frame === frameIndexAt(inPoint ?? 0, fps))) end('video-end')
+    else end('seek')
+  }
+  const onEnded = () => end('video-end')
+
+  const unsubscribe = useVideoStore.subscribe((state, previous) => {
+    if (state.videoElement !== previous.videoElement) {
+      cancelTake()
+      return
+    }
+    if (state.reverseRate > 0 && previous.reverseRate === 0) return end('reverse')
+    if (state.shuttleBaseRate !== null && previous.shuttleBaseRate === null) return end('speed')
+    if (state.playbackRate !== previous.playbackRate) return end('speed')
+    const holdActive = (hold: typeof state.autoHold) => hold !== null && hold.endedAt === null
+    if (holdActive(state.autoHold) && !holdActive(previous.autoHold) && !take.open) take.holdBeganAt = now()
+    // Drawing, Freeze or a user pause on the held frame clears the hold with the video left paused: the coach stopped there.
+    if (holdActive(previous.autoHold) && state.autoHold === null && video.paused && !take.open) {
+      openStop(previous.autoHold!.time, take.holdBeganAt ?? now())
+    }
+    // The player's hold ran out on the out point and does not resume.
+    if (holdActive(previous.autoHold) && state.autoHold?.endedAt != null && video.paused && atOutPoint()) end('video-end')
+  })
+  video.addEventListener('play', onPlay)
+  video.addEventListener('pause', onPause)
+  video.addEventListener('seeking', onSeeking)
+  video.addEventListener('ended', onEnded)
+  const limit = setTimeout(() => end('limit'), MAX_TAKE_SECONDS * 1000)
+  return () => {
+    unsubscribe()
+    clearTimeout(limit)
+    video.removeEventListener('play', onPlay)
+    video.removeEventListener('pause', onPause)
+    video.removeEventListener('seeking', onSeeking)
+    video.removeEventListener('ended', onEnded)
+  }
+}
+
+async function beginTake(): Promise<void> {
+  if (phase !== 'idle' || voiceRecordingRunning() || !canStartRecording()) return
+  const video = useVideoStore.getState()
+  const videoElement = video.videoElement!
+  // Taking the frame ends any automatic hold, so the player does not resume while the microphone starts.
+  if (videoElement.paused) video.captureDrawFrame()
+
+  const mine = ++session
+  phase = 'starting'
+  let recorder: TakeRecorder | null = null
+  const opened = await openMicrophone(() =>
+    recorderFactory(() => {
+      if (recorder && active?.recorder === recorder) void endTake('microphone')
+    }),
+  )
+  if (mine !== session) {
+    opened?.recorder.cancel()
+    return
+  }
+  if (!opened) {
+    phase = 'idle'
+    return
+  }
+  recorder = opened.recorder
+  const state = useVideoStore.getState()
+  if (state.videoElement !== videoElement) {
+    recorder.cancel()
+    phase = 'idle'
+    return
+  }
+  if (state.reverseRate > 0 || state.shuttleBaseRate !== null || state.playbackRate !== 1) {
+    recorder.cancel()
+    phase = 'idle'
+    toast('info', 'Take cancelled: playback changed while the microphone was starting')
+    return
+  }
+  // Read now, not before the wait: the take starts where the microphone did.
+  const holding = inAutoHold()
+  const frozen = videoElement.paused && !holding
+  const take: ActiveTake = {
+    recorder,
+    video: videoElement,
+    startedPlayingAt: frozen ? null : videoElement.currentTime,
+    stops: [],
+    open: frozen ? { time: frozenStartTime(videoElement.currentTime, state.fps), arrivedAt: 0 } : null,
+    holdBeganAt: holding ? 0 : null,
+    detach: () => {},
+  }
+  take.detach = attach(take)
+  active = take
+  phase = 'running'
+  useTakeRecording.setState({ take: { startedAt: Date.now() } })
+}
+
+export async function toggleTake(): Promise<void> {
+  if (phase === 'idle') return beginTake()
+  if (phase === 'starting') cancelTake()
+  else if (phase === 'running') return endTake('user')
+}
+
+export async function endTake(reason: TakeEndReason = 'user'): Promise<void> {
+  if (phase === 'starting') {
+    cancelTake()
+    return
+  }
+  const take = active
+  if (phase !== 'running' || !take) return
+  active = null
+  phase = 'ending'
+  const mine = session
+  take.detach()
+  const endedAt = take.recorder.now()
+  if (take.open) take.stops.push({ ...take.open, leftAt: endedAt, leftByPlay: false })
+  useTakeRecording.setState({ take: null })
+
+  const generation = voiceGeneration()
+  let result: Awaited<ReturnType<TakeRecorder['stop']>> = null
+  try {
+    result = await take.recorder.stop()
+  } catch {
+    result = null
+  }
+  if (mine !== session) return
+  try {
+    // A new video or project was loaded while the audio was being collected.
+    if (generation !== voiceGeneration() || useVideoStore.getState().videoElement !== take.video) return
+    if (!result) {
+      toast('error', 'The recording was lost: nothing saved')
+      return
+    }
+    const { fps, duration } = useVideoStore.getState()
+    const annotations = useDrawingStore.getState().annotations as never
+    const speedSteps = exportSpeedSteps(useSpeedStore.getState().regions, { duration, fps })
+    const takeId = newVoiceClipId()
+    const pieces = buildTakePieces(
+      { startedPlayingAt: take.startedPlayingAt, stops: take.stops, endedAt },
+      (from, to) => playOutSeconds(from, to, annotations, fps, speedSteps),
+      fps,
+      { takeId, mime: result.mime, newId: newVoiceClipId },
+    )
+    if (pieces.length === 0) {
+      if (reason === 'microphone') toast('error', 'The microphone stopped: nothing recorded')
+      else toast('info', 'Take too short: nothing recorded')
+      return
+    }
+    void decodeTakeAudio(takeId, result.blob)
+    useVoiceStore.getState().addTake(pieces, result.blob)
+    if (reason === 'microphone') toast('error', 'The microphone stopped: the take was saved up to there')
+    else if (reason !== 'user') toast('info', END_MESSAGES[reason])
+  } finally {
+    phase = 'idle'
+  }
+}
+
+export function cancelTake(): void {
+  if (phase === 'idle') return
+  session++
+  phase = 'idle'
+  const take = active
+  active = null
+  useTakeRecording.setState({ take: null })
+  if (take) {
+    take.detach()
+    take.recorder.cancel()
+  }
+}

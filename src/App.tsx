@@ -26,6 +26,7 @@ import { useSpeedStore } from './stores/speedStore'
 import { useVoiceStore } from './stores/voiceStore'
 import { clearVoiceAudio, setVoiceAudio } from './voice/voiceAudio'
 import { cancelVoiceRecording } from './voice/voiceRecording'
+import { cancelTake, takeRunning } from './voice/takeRecording'
 import { stopVoice } from './voice/voicePlayback'
 import { serializeProject, exportProjectToJSON, importProjectFromJSON, deserializeFabricObject, hasProjectContent, serializeVoiceClips, restoreVoiceClips } from './utils/projectSerializer'
 import type { ProjectData } from './utils/projectSerializer'
@@ -43,6 +44,13 @@ interface PendingProjectLoad {
   project: ProjectData
   annotations: Annotation[]
   targetVideoSrc: string
+}
+
+// The take belonged to the project being replaced.
+function discardTake() {
+  if (!takeRunning()) return
+  cancelTake()
+  toast('info', 'Take discarded: a new video or project was loaded')
 }
 
 function videoUrlForPath(filePath: string) {
@@ -118,6 +126,7 @@ function App() {
       useSpeedStore.getState().replaceAll([])
       stopVoice()
       cancelVoiceRecording()
+      discardTake()
       useVoiceStore.getState().replaceAll([])
       clearVoiceAudio()
       useDrawingStore.getState().clearHistory()
@@ -339,6 +348,7 @@ function App() {
       const voice = restoreVoiceClips(project.voiceClips)
       stopVoice()
       cancelVoiceRecording()
+      discardTake()
       clearVoiceAudio()
       voice.audio.forEach((blob, id) => setVoiceAudio(id, blob))
       useVoiceStore.getState().replaceAll(voice.clips)

@@ -7,8 +7,10 @@ import { useVideoStore } from '@/stores/videoStore'
 import { useDrawingStore, type Annotation } from '@/stores/drawingStore'
 import { useSpeedStore } from '@/stores/speedStore'
 import { buildOutputTimeline, exportSpeedSteps } from '@/export/outputTimeline'
+import { exportBlockedByTake } from '@/voice/takeRecording'
 
 vi.mock('@/export/clipRenderer', () => ({ renderClip: vi.fn() }))
+vi.mock('@/voice/takeRecording', () => ({ exportBlockedByTake: vi.fn(() => false) }))
 
 describe('Export Video annotation wiring', () => {
   let root: Root
@@ -108,6 +110,13 @@ describe('Export Video annotation wiring', () => {
     expect(renderClip).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     expect(dialog().textContent).toContain('Could not read video')
+  })
+
+  it('does not start while a take runs', async () => {
+    vi.mocked(exportBlockedByTake).mockReturnValueOnce(true)
+    await clickButton('Export')
+    expect(window.electronAPI.saveFile).not.toHaveBeenCalled()
+    expect(renderClip).not.toHaveBeenCalled()
   })
 
   it('aborts the renderer when the export dialog unmounts', async () => {

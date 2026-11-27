@@ -18,6 +18,7 @@ import type { Clip, ClipExportQuality } from '@/types/clip'
 import { useVideoProbe } from './useVideoProbe'
 import { useExportFolder } from './useExportFolder'
 import ExportFolderRow from './ExportFolderRow'
+import { exportBlockedByTake } from '@/voice/takeRecording'
 
 export interface ExportClipsDialogProps {
   onClose: () => void
@@ -207,7 +208,7 @@ export default function ExportClipsDialog({ onClose, videoSrc }: ExportClipsDial
   }, [])
 
   const handleExport = useCallback(async () => {
-    if (!hasElectron || !probe || !sourcePath || !folder) return
+    if (!hasElectron || !probe || !sourcePath || !folder || exportBlockedByTake()) return
     const exportFolder = await resolveFolderForExport()
     if (!exportFolder) return
 

@@ -22,6 +22,7 @@ import type { ClipExportQuality } from '@/types/clip'
 import { useVideoProbe } from './useVideoProbe'
 import { useExportFolder } from './useExportFolder'
 import ExportFolderRow from './ExportFolderRow'
+import { exportBlockedByTake } from '@/voice/takeRecording'
 
 export interface ReelDialogProps {
   onClose: () => void
@@ -152,7 +153,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags }: ReelDialo
   const canExport = hasElectron && !!probe && !!sourcePath && !!folder && !!plan && !exporting
 
   const handleExport = useCallback(async () => {
-    if (!probe || !sourcePath || !folder || !plan) return
+    if (!probe || !sourcePath || !folder || !plan || exportBlockedByTake()) return
     const exportFolder = await resolveFolderForExport()
     if (!exportFolder) return
     const controller = new AbortController()

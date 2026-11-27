@@ -1,0 +1,491 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { toast } from '@/components/ui/Toast'
+import { useVideoStore } from '@/stores/videoStore'
+import { useDrawingStore } from '@/stores/drawingStore'
+import { useVoiceStore } from '@/stores/voiceStore'
+import { useAppStore } from '@/stores/appStore'
+import { useSpeedStore } from '@/stores/speedStore'
+import { timeForFrame } from '@/utils/frames'
+import type { VoiceClip } from '@/types/voice'
+import type { VoiceRecorder } from './recorder'
+import type { TakeRecorder } from './takeAudio'
+import { decodeTakeAudio } from './takeAudio'
+import { beginVoiceRecording, cancelVoiceRecording, setVoiceRecorderFactory } from './voiceRecording'
+import {
+  toggleTake,
+  endTake,
+  cancelTake,
+  takeRunning,
+  useTakeRecording,
+  setTakeRecorderFactory,
+  exportBlockedByTake,
+} from './takeRecording'
+
+vi.mock('@/components/ui/Toast', () => ({ toast: vi.fn() }))
+vi.mock('./takeAudio', () => ({ decodeTakeAudio: vi.fn(() => Promise.resolve(null)), startTakeRecorder: vi.fn() }))
+
+const FPS = 30
+
+class FakeVideo extends EventTarget {
+  paused: boolean
+  currentTime: number
+  constructor(paused: boolean, currentTime: number) {
+    super()
+    this.paused = paused
+    this.currentTime = currentTime
+  }
+  pause() {
+    if (this.paused) return
+    this.paused = true
+    this.dispatchEvent(new Event('pause'))
+  }
+  play() {
+    this.paused = false
+    this.dispatchEvent(new Event('play'))
+  }
+  seek(time: number) {
+    this.currentTime = time
+    this.dispatchEvent(new Event('seeking'))
+  }
+}
+
+let clock: number
+let started: number
+let endedCallbacks: (() => void)[]
+let recorders: { stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }[]
+let stopResult: { blob: Blob; mime: string } | null
+const blob = new Blob(['take'])
+const realAddTake = useVoiceStore.getState().addTake
+const addTake = vi.fn((pieces: VoiceClip[], audio: Blob) => realAddTake(pieces, audio))
+
+function setup(video: FakeVideo) {
+  useVideoStore.setState({
+    videoElement: video as unknown as HTMLVideoElement,
+    fps: FPS,
+    duration: 60,
+    reverseRate: 0,
+    shuttleBaseRate: null,
+    slowRecording: null,
+    playbackRate: 1,
+    autoHold: null,
+    inPoint: null,
+    outPoint: null,
+    isLooping: false,
+    currentTime: video.currentTime,
+  })
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0)
+
+function savedPieces(): VoiceClip[] {
+  expect(addTake).toHaveBeenCalledTimes(1)
+  return addTake.mock.calls[0][0]
+}
+
+function shape(pieces: VoiceClip[]) {
+  return pieces.map((p) => ({ frozen: p.frozen, startTime: +p.startTime.toFixed(4), duration: +p.duration.toFixed(4) }))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.mocked(toast).mockClear()
+  vi.mocked(decodeTakeAudio).mockClear()
+  addTake.mockClear()
+  clock = 0
+  started = 0
+  endedCallbacks = []
+  recorders = []
+  stopResult = { blob, mime: 'audio/webm' }
+  setTakeRecorderFactory(async (onEnded) => {
+    started += 1
+    endedCallbacks.push(onEnded)
+    const recorder = { now: () => clock, stop: vi.fn(async () => stopResult), cancel: vi.fn() }
+    recorders.push(recorder)
+    return recorder as unknown as TakeRecorder
+  })
+  useVoiceStore.setState({ clips: [], selectedId: null, addTake })
+  useDrawingStore.setState({ annotations: [] })
+  useSpeedStore.setState({ regions: [] })
+  useAppStore.setState({ exportRunning: false })
+})
+
+afterEach(() => {
+  cancelTake()
+  cancelVoiceRecording()
+  setTakeRecorderFactory(null)
+  setVoiceRecorderFactory(null)
+  useVoiceStore.setState({ addTake: realAddTake })
+  useVideoStore.setState({ videoElement: null, autoHold: null })
+  delete (window as { electronAPI?: unknown }).electronAPI
+  vi.useRealTimers()
+})
+
+describe('take recording: start', () => {
+  it.each([
+    ['reversing', { reverseRate: 2 }],
+    ['shuttling', { shuttleBaseRate: 1 }],
+    ['recording slow motion', { slowRecording: { startSrc: 1, at: 0, speed: 0.5 } }],
+  ])('is refused while %s', async (_name, patch) => {
+    setup(new FakeVideo(false, 1))
+    useVideoStore.setState(patch)
+    await toggleTake()
+    expect(started).toBe(0)
+    expect(takeRunning()).toBe(false)
+    expect(useTakeRecording.getState().take).toBeNull()
+  })
+
+  it('is refused without a video', async () => {
+    useVideoStore.setState({ videoElement: null })
+    await toggleTake()
+    expect(started).toBe(0)
+  })
+
+  it('is refused while an export runs', async () => {
+    setup(new FakeVideo(false, 1))
+    useAppStore.setState({ exportRunning: true })
+    await toggleTake()
+    expect(started).toBe(0)
+  })
+
+  it('is refused while a release 1 recording runs', async () => {
+    setup(new FakeVideo(false, 1))
+    setVoiceRecorderFactory(async () => ({ stop: vi.fn(async () => null), cancel: vi.fn() }) as unknown as VoiceRecorder)
+    await beginVoiceRecording()
+    await toggleTake()
+    expect(started).toBe(0)
+  })
+
+  it('is refused when the speed is not 1x, with a toast', async () => {
+    setup(new FakeVideo(false, 1))
+    useVideoStore.setState({ playbackRate: 0.5 })
+    await toggleTake()
+    expect(started).toBe(0)
+    expect(toast).toHaveBeenCalledWith('info', 'Set the speed to 1x to record')
+  })
+
+  it('a refused microphone shows release 1\'s message and records nothing', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+    setup(new FakeVideo(false, 1))
+    window.electronAPI = { requestMicrophone: async () => false } as never
+    await toggleTake()
+    expect(started).toBe(0)
+    expect(toast).toHaveBeenCalledWith('error', 'Microphone not available')
+    expect(takeRunning()).toBe(false)
+    expect(useTakeRecording.getState().take).toBeNull()
+  })
+
+  it('is running from the microphone wait on, and a second toggle during the wait cancels it', async () => {
+    setup(new FakeVideo(false, 1))
+    window.electronAPI = { requestMicrophone: () => new Promise((r) => setTimeout(() => r(true), 500)) } as never
+    const pending = toggleTake()
+    expect(takeRunning()).toBe(true)
+    await toggleTake()
+    await vi.advanceTimersByTimeAsync(500)
+    await pending
+    expect(takeRunning()).toBe(false)
+    expect(recorders[0].cancel).toHaveBeenCalled()
+    expect(addTake).not.toHaveBeenCalled()
+  })
+
+  it('blocks slow-motion recording while it runs', async () => {
+    setup(new FakeVideo(false, 1))
+    await toggleTake()
+    useVideoStore.getState().beginSlowRecording()
+    expect(useVideoStore.getState().slowRecording).toBeNull()
+  })
+
+  it('blocks exports while it runs, with a toast', async () => {
+    setup(new FakeVideo(false, 1))
+    expect(exportBlockedByTake()).toBe(false)
+    await toggleTake()
+    expect(exportBlockedByTake()).toBe(true)
+    expect(toast).toHaveBeenCalledWith('info', expect.stringContaining('take'))
+  })
+})
+
+describe('take recording: the log', () => {
+  it('paused, play, pause on a later frame, stop: frozen, playing and frozen pieces over the recorder\'s blob', async () => {
+    const video = new FakeVideo(true, 2)
+    setup(video)
+    await toggleTake()
+    expect(useTakeRecording.getState().take).not.toBeNull()
+    clock = 3
+    video.play()
+    clock = 6
+    video.currentTime = 5
+    video.pause()
+    clock = 8
+    await toggleTake()
+    expect(shape(savedPieces())).toEqual([
+      { frozen: true, startTime: 2, duration: 3 },
+      { frozen: false, startTime: 2, duration: 3 },
+      { frozen: true, startTime: 5, duration: 2 },
+    ])
+    expect(addTake.mock.calls[0][1]).toBe(blob)
+    const takeId = savedPieces()[0].take!.id
+    expect(decodeTakeAudio).toHaveBeenCalledWith(takeId, blob)
+    expect(toast).not.toHaveBeenCalled()
+    expect(takeRunning()).toBe(false)
+    expect(useTakeRecording.getState().take).toBeNull()
+  })
+
+  it('a paused take runs through a step to the next frame: two frozen pieces', async () => {
+    const video = new FakeVideo(true, timeForFrame(60, FPS))
+    setup(video)
+    await toggleTake()
+    clock = 2
+    video.seek(timeForFrame(61, FPS))
+    expect(takeRunning()).toBe(true)
+    clock = 4
+    await toggleTake()
+    const pieces = savedPieces()
+    expect(pieces.map((p) => p.frozen)).toEqual([true, true])
+    expect(pieces[1].startTime).toBe(timeForFrame(61, FPS))
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('a seek onto the same frame (the draw-frame snap) adds no stop', async () => {
+    const video = new FakeVideo(true, timeForFrame(60, FPS))
+    setup(video)
+    await toggleTake()
+    clock = 1
+    video.seek(timeForFrame(60, FPS) + 0.001)
+    clock = 2
+    await toggleTake()
+    expect(shape(savedPieces())).toEqual([{ frozen: true, startTime: +timeForFrame(60, FPS).toFixed(4), duration: 2 }])
+  })
+
+  it('the player\'s own hold during play adds no stop', async () => {
+    const video = new FakeVideo(false, 1)
+    setup(video)
+    await toggleTake()
+    clock = 0.5
+    useVideoStore.getState().beginAutoHold(1.5)
+    video.seek(1.5)
+    video.pause()
+    clock = 1.5
+    useVideoStore.getState().endAutoHold()
+    video.play()
+    clock = 3
+    await toggleTake()
+    expect(shape(savedPieces())).toEqual([{ frozen: false, startTime: 1, duration: 3 }])
+  })
+
+  it('a user pause during the player\'s hold adds a stop that arrived when the hold began', async () => {
+    const video = new FakeVideo(false, 1)
+    setup(video)
+    await toggleTake()
+    clock = 0.5
+    useVideoStore.getState().beginAutoHold(1.5)
+    video.seek(1.5)
+    video.pause()
+    clock = 0.65
+    // The player's pause handler clears the hold before the take hears the pause.
+    useVideoStore.getState().clearAutoHold()
+    video.dispatchEvent(new Event('pause'))
+    clock = 0.75
+    video.play()
+    clock = 2
+    await toggleTake()
+    expect(shape(savedPieces())).toEqual([
+      { frozen: false, startTime: 1, duration: 0.5 },
+      { frozen: true, startTime: 1.5, duration: 0.25 },
+      { frozen: false, startTime: 1.5, duration: 1.25 },
+    ])
+  })
+
+  it('drawing during the player\'s hold adds a stop from the moment the hold began', async () => {
+    const video = new FakeVideo(false, 1)
+    setup(video)
+    await toggleTake()
+    clock = 0.5
+    useVideoStore.getState().beginAutoHold(timeForFrame(45, FPS))
+    video.seek(timeForFrame(45, FPS))
+    video.pause()
+    clock = 0.65
+    useVideoStore.getState().captureDrawFrame()
+    clock = 0.75
+    video.play()
+    clock = 2
+    await toggleTake()
+    expect(shape(savedPieces()).map((p) => p.frozen)).toEqual([false, true, false])
+    expect(savedPieces()[1].duration).toBeCloseTo(0.25)
+  })
+})
+
+describe('take recording: what ends it', () => {
+  async function playingTake() {
+    const video = new FakeVideo(false, 1)
+    setup(video)
+    await toggleTake()
+    clock = 2
+    return video
+  }
+
+  async function expectSavedWith(kind: 'info' | 'error', message: string | RegExp) {
+    await settle()
+    expect(takeRunning()).toBe(false)
+    expect(savedPieces().length).toBeGreaterThan(0)
+    expect(toast).toHaveBeenCalledWith(kind, typeof message === 'string' ? message : expect.stringMatching(message))
+  }
+
+  it('a seek to an earlier frame while paused', async () => {
+    const video = new FakeVideo(true, 2)
+    setup(video)
+    await toggleTake()
+    clock = 1
+    video.seek(2 - 1 / FPS)
+    await expectSavedWith('info', /playhead/)
+  })
+
+  it('a seek two frames ahead while paused', async () => {
+    const video = new FakeVideo(true, timeForFrame(60, FPS))
+    setup(video)
+    await toggleTake()
+    clock = 1
+    video.seek(timeForFrame(62, FPS))
+    await expectSavedWith('info', /playhead/)
+  })
+
+  it('a seek while playing that is not the hold\'s snap', async () => {
+    const video = await playingTake()
+    video.seek(0.5)
+    await expectSavedWith('info', /playhead/)
+  })
+
+  it('reverse beginning', async () => {
+    await playingTake()
+    useVideoStore.setState({ reverseRate: 1 })
+    await expectSavedWith('info', /reverse/i)
+  })
+
+  it('shuttle beginning', async () => {
+    await playingTake()
+    useVideoStore.setState({ shuttleBaseRate: 1, playbackRate: 2 })
+    await expectSavedWith('info', /speed/)
+  })
+
+  it('the playback speed changing', async () => {
+    await playingTake()
+    useVideoStore.getState().setPlaybackRate(0.5)
+    await expectSavedWith('info', /speed/)
+  })
+
+  it('the video ending', async () => {
+    const video = await playingTake()
+    video.dispatchEvent(new Event('ended'))
+    await expectSavedWith('info', /end/)
+  })
+
+  it('the 600 s limit', async () => {
+    await playingTake()
+    clock = 600
+    await vi.advanceTimersByTimeAsync(600_000)
+    await expectSavedWith('info', /10-minute/)
+  })
+
+  it('the microphone ending by itself', async () => {
+    await playingTake()
+    endedCallbacks[0]()
+    await expectSavedWith('error', 'The microphone stopped: the take was saved up to there')
+    expect(recorders[0].stop).toHaveBeenCalled()
+  })
+
+  it('the out point reached without looping (the player seeks to it and pauses)', async () => {
+    const video = await playingTake()
+    useVideoStore.setState({ outPoint: 3 })
+    video.seek(3)
+    video.pause()
+    await expectSavedWith('info', /end/)
+    expect(toast).toHaveBeenCalledTimes(1)
+  })
+
+  it('the out point reached without looping, pause first', async () => {
+    const video = await playingTake()
+    useVideoStore.setState({ outPoint: 3 })
+    video.currentTime = 3
+    video.pause()
+    await expectSavedWith('info', /end/)
+  })
+
+  it('looping at the out point', async () => {
+    const video = await playingTake()
+    useVideoStore.setState({ outPoint: 3, inPoint: 0.5, isLooping: true })
+    video.seek(0.5)
+    await expectSavedWith('info', /end/)
+  })
+})
+
+describe('take recording: nothing saved', () => {
+  it('cancelTake saves nothing and clears the state', async () => {
+    setup(new FakeVideo(false, 1))
+    await toggleTake()
+    clock = 2
+    cancelTake()
+    await settle()
+    expect(takeRunning()).toBe(false)
+    expect(useTakeRecording.getState().take).toBeNull()
+    expect(recorders[0].cancel).toHaveBeenCalled()
+    expect(addTake).not.toHaveBeenCalled()
+  })
+
+  function slowStop() {
+    let release = () => {}
+    setTakeRecorderFactory(async () => ({
+      now: () => clock,
+      stop: () => new Promise((resolve) => {
+        release = () => resolve({ blob, mime: 'audio/webm' })
+      }),
+      cancel: vi.fn(),
+    }) as unknown as TakeRecorder)
+    return () => release()
+  }
+
+  it('a project loaded while the audio is collected gets nothing from the take', async () => {
+    setup(new FakeVideo(false, 1))
+    const release = slowStop()
+    await toggleTake()
+    clock = 2
+    const ending = endTake()
+    expect(takeRunning()).toBe(true)
+    useVoiceStore.getState().replaceAll([])
+    release()
+    await ending
+    expect(addTake).not.toHaveBeenCalled()
+    expect(takeRunning()).toBe(false)
+  })
+
+  it('a video replaced while the audio is collected gets nothing from the take', async () => {
+    setup(new FakeVideo(false, 1))
+    const release = slowStop()
+    await toggleTake()
+    clock = 2
+    const ending = endTake()
+    useVideoStore.setState({ videoElement: new FakeVideo(true, 0) as unknown as HTMLVideoElement })
+    release()
+    await ending
+    expect(addTake).not.toHaveBeenCalled()
+    expect(takeRunning()).toBe(false)
+  })
+
+  it('a recorder that yields nothing: lost, state cleared', async () => {
+    setup(new FakeVideo(false, 1))
+    stopResult = null
+    await toggleTake()
+    clock = 2
+    await toggleTake()
+    expect(toast).toHaveBeenCalledWith('error', 'The recording was lost: nothing saved')
+    expect(takeRunning()).toBe(false)
+    expect(addTake).not.toHaveBeenCalled()
+  })
+
+  it('under 0.3 s of audio is too short', async () => {
+    setup(new FakeVideo(false, 1))
+    await toggleTake()
+    clock = 0.2
+    await toggleTake()
+    expect(toast).toHaveBeenCalledWith('info', 'Take too short: nothing recorded')
+    expect(addTake).not.toHaveBeenCalled()
+    expect(takeRunning()).toBe(false)
+  })
+})

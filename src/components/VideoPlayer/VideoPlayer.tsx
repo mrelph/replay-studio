@@ -11,6 +11,7 @@ import { useVoiceStore } from '@/stores/voiceStore'
 import { DUCK_GAIN } from '@/utils/voiceClips'
 import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, effectiveHolds, hasVoiceAhead, holdIdAt, playVoice, stopVoice, voiceFrameEnd, voiceOnFrame, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
+import { takeRunning } from '@/voice/takeRecording'
 
 interface VideoPlayerProps {
   src: string
@@ -92,7 +93,10 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       () => useVideoStore.getState().volume,
       () => DUCK_GAIN[useVoiceStore.getState().duck],
     )
-    const startPlayingVoice = (id: string) => duck.play(id)
+    // A take records over the voice already there: none of it sounds while one runs.
+    const startPlayingVoice = (id: string) => {
+      if (!takeRunning()) duck.play(id)
+    }
     const startVoiceOnFrame = () => {
       const { reverseRate, shuttleBaseRate, fps } = useVideoStore.getState()
       if (reverseRate > 0 || shuttleBaseRate !== null) return
@@ -138,7 +142,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         video.currentTime = hold.time
       }
       if (!video.paused) video.pause()
-      if (hold.voiceId) {
+      if (hold.voiceId && !takeRunning()) {
         const stop = playVoice(hold.voiceId, () => {
           if (holdVoiceStopRef.current === stop) holdVoiceStopRef.current = null
         }, 'hold')
@@ -250,7 +254,8 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
     // The first Play after drawing holds the frame for its freeze, revealing
     // the drawings in order, then plays on: what the export will show.
     const interceptPlay = () => {
-      if (!video.paused) return false
+      // During a take, Play resumes at once.
+      if (!video.paused || takeRunning()) return false
       const { pendingPreview, fps } = useVideoStore.getState()
       const freeze = previewHoldFor(useDrawingStore.getState().annotations, useVoiceStore.getState().clips, pendingPreview, video.currentTime, fps)
       if (!freeze) return false

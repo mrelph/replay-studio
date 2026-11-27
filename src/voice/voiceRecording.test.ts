@@ -6,6 +6,8 @@ import { useVoiceStore } from '@/stores/voiceStore'
 import { useAppStore } from '@/stores/appStore'
 import { timeForFrame } from '@/utils/frames'
 import type { VoiceRecorder } from './recorder'
+import type { TakeRecorder } from './takeAudio'
+import { toggleTake, cancelTake, takeRunning, setTakeRecorderFactory } from './takeRecording'
 import {
   beginVoiceRecording,
   endVoiceRecording,
@@ -257,6 +259,33 @@ describe('voice recording', () => {
     useVideoStore.setState({ videoElement: null })
     await beginVoiceRecording()
     expect(started).toBe(0)
+  })
+
+  it('is refused when the speed is not 1x, with a toast', async () => {
+    setup(new FakeVideo(false, 1))
+    useVideoStore.setState({ playbackRate: 1.5 })
+    try {
+      await beginVoiceRecording()
+    } finally {
+      useVideoStore.setState({ playbackRate: 1 })
+    }
+    expect(started).toBe(0)
+    expect(toast).toHaveBeenCalledWith('info', 'Set the speed to 1x to record')
+  })
+
+  it('is refused while a take runs', async () => {
+    setup(new FakeVideo(false, 1))
+    setTakeRecorderFactory(async () => ({ now: () => 0, stop: vi.fn(async () => null), cancel: vi.fn() }) as unknown as TakeRecorder)
+    try {
+      await toggleTake()
+      expect(takeRunning()).toBe(true)
+      await beginVoiceRecording()
+    } finally {
+      cancelTake()
+      setTakeRecorderFactory(null)
+    }
+    expect(started).toBe(0)
+    expect(useVoiceRecording.getState().recording).toBeNull()
   })
 
   it('reaching 120 s ends the recording and saves a 120 s clip', async () => {

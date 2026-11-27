@@ -43,7 +43,17 @@ let endRequested = false
 let detach: (() => void) | null = null
 let limitTimer: ReturnType<typeof setTimeout> | null = null
 
-setVoiceRecordingProbe(() => starting || active !== null)
+// takeRecording imports this module, so it registers how to tell that a take is running.
+let takeRunningProbe: () => boolean = () => false
+export function setTakeRunningProbe(probe: (() => boolean) | null): void {
+  takeRunningProbe = probe ?? (() => false)
+}
+
+export function voiceRecordingRunning(): boolean {
+  return starting || active !== null
+}
+
+setVoiceRecordingProbe(() => voiceRecordingRunning() || takeRunningProbe())
 
 class NoResponse extends Error {}
 
@@ -77,13 +87,13 @@ function isMac(): boolean {
 }
 
 /** A frozen clip's time on `time`'s frame: its freeze carrier's startTime, else the time a freeze marker on that frame gets. */
-function frozenStartTime(time: number, fps: number): number {
+export function frozenStartTime(time: number, fps: number): number {
   const carrier = findFreezeCarrierAt(useDrawingStore.getState().annotations as never, time, fps)
   return carrier ? carrier.startTime : timeForFrame(frameIndexAt(time, fps), fps)
 }
 
 /** True while the player holds a freeze frame by itself (its own pause and seek). */
-function inAutoHold(): boolean {
+export function inAutoHold(): boolean {
   const hold = useVideoStore.getState().autoHold
   return hold !== null && hold.endedAt === null
 }
@@ -140,11 +150,42 @@ function attach(video: HTMLVideoElement, frozen: boolean, startTime: number) {
   }
 }
 
+/** The refusals a voice recording and a take share: true when one may start now. */
+export function canStartRecording(): boolean {
+  const { videoElement, reverseRate, shuttleBaseRate, slowRecording, playbackRate } = useVideoStore.getState()
+  if (!videoElement || reverseRate > 0 || shuttleBaseRate !== null || slowRecording || useAppStore.getState().exportRunning) return false
+  if (playbackRate !== 1) {
+    toast('info', 'Set the speed to 1x to record')
+    return false
+  }
+  return true
+}
+
+/** Asks for the microphone, then starts the recorder, with the permission and response timeouts; on failure shows why and returns null. */
+export async function openMicrophone<R extends VoiceRecorder>(start: () => Promise<R>): Promise<{ recorder: R; waitedForPermission: boolean } | null> {
+  let denied = false
+  try {
+    const askedAt = Date.now()
+    const asking = window.electronAPI?.requestMicrophone?.()
+    const granted = asking ? await withTimeout(asking, PERMISSION_TIMEOUT_MS) : undefined
+    const waitedForPermission = Date.now() - askedAt > PERMISSION_WAIT_MS
+    if (granted === false) {
+      denied = true
+      throw new Error('Microphone access denied')
+    }
+    const recorder = await withTimeout(start(), RECORDER_TIMEOUT_MS, (late) => late.cancel())
+    return { recorder, waitedForPermission }
+  } catch (error) {
+    if (error instanceof NoResponse) toast('error', NO_RESPONSE)
+    else toast('error', denied && isMac() ? MAC_MICROPHONE_OFF : 'Microphone not available')
+    return null
+  }
+}
+
 export async function beginVoiceRecording(source: VoiceRecordingSource = 'key'): Promise<void> {
-  if (starting || active) return
+  if (starting || active || takeRunningProbe() || !canStartRecording()) return
   const video = useVideoStore.getState()
-  const { videoElement, reverseRate, shuttleBaseRate, slowRecording } = video
-  if (!videoElement || reverseRate > 0 || shuttleBaseRate !== null || slowRecording || useAppStore.getState().exportRunning) return
+  const videoElement = video.videoElement!
 
   const frozen = videoElement.paused
   // Taking the frame ends any automatic hold, so the player does not resume while the microphone starts.
@@ -154,32 +195,16 @@ export async function beginVoiceRecording(source: VoiceRecordingSource = 'key'):
   startingSource = source
   endRequested = false
   releasedWhileStarting = false
-  let recorder: VoiceRecorder
-  let waitedForPermission = false
-  let denied = false
-  try {
-    const askedAt = Date.now()
-    const asking = window.electronAPI?.requestMicrophone?.()
-    const granted = asking ? await withTimeout(asking, PERMISSION_TIMEOUT_MS) : undefined
-    waitedForPermission = Date.now() - askedAt > PERMISSION_WAIT_MS
-    if (granted === false) {
-      denied = true
-      throw new Error('Microphone access denied')
-    }
-    recorder = await withTimeout(
-      recorderFactory(() => {
-        if (active === recorder) void endVoiceRecording(undefined, true)
-      }),
-      RECORDER_TIMEOUT_MS,
-      (late) => late.cancel(),
-    )
-  } catch (error) {
-    starting = false
-    if (error instanceof NoResponse) toast('error', NO_RESPONSE)
-    else toast('error', denied && isMac() ? MAC_MICROPHONE_OFF : 'Microphone not available')
-    return
-  }
+  let recorder: VoiceRecorder | null = null
+  const opened = await openMicrophone(() =>
+    recorderFactory(() => {
+      if (recorder && active === recorder) void endVoiceRecording(undefined, true)
+    }),
+  )
   starting = false
+  if (!opened) return
+  recorder = opened.recorder
+  const { waitedForPermission } = opened
 
   if (endRequested || useVideoStore.getState().videoElement !== videoElement) {
     recorder.cancel()

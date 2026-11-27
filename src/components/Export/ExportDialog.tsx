@@ -9,6 +9,7 @@ import { Modal, Button, Select } from '@/components/ui'
 import { renderClip } from '@/export/clipRenderer'
 import { buildOutputTimeline, exportSpeedSteps } from '@/export/outputTimeline'
 import { withVoiceFreezes } from '@/export/voiceMix'
+import { exportBlockedByTake } from '@/voice/takeRecording'
 
 interface ExportDialogProps {
   onClose: () => void
@@ -79,7 +80,7 @@ export default function ExportDialog({ onClose, videoSrc }: ExportDialogProps) {
       return
     }
 
-    if (abortControllerRef.current) return
+    if (abortControllerRef.current || exportBlockedByTake()) return
     const controller = new AbortController()
     abortControllerRef.current = controller
     setIsExporting(true)
