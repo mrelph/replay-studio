@@ -1,0 +1,207 @@
+import { startVoiceRecorder, type VoiceRecorder, type VoiceRecorderDeps } from './recorder'
+
+/** Measured in the spike (scripts/spike-take-audio): audio sounds 0.091 s later in the recording than the start event's context time. */
+export const TAKE_CLOCK_OFFSET_SECONDS = -0.091
+const FADE_SECONDS = 0.005
+
+export interface TakeRecorder extends VoiceRecorder {
+  now(): number
+}
+
+export async function startTakeRecorder(
+  deps: VoiceRecorderDeps & { createContext?: () => AudioContext } = {},
+): Promise<TakeRecorder> {
+  const getUserMedia = deps.getUserMedia ?? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices)
+  if (!getUserMedia) throw new Error('Microphone not available')
+  const mic = await getUserMedia({ audio: true })
+  const micTracks = mic.getTracks()
+  const releaseMic = () => micTracks.forEach((track) => track.stop())
+
+  let ctx: AudioContext | null = null
+  let closed = false
+  const closeContext = () => {
+    if (closed || !ctx) return
+    closed = true
+    ctx.close().catch(() => {})
+  }
+
+  let destination: MediaStreamAudioDestinationNode
+  try {
+    ctx = (deps.createContext ?? (() => new AudioContext()))()
+    destination = ctx.createMediaStreamDestination()
+    ctx.createMediaStreamSource(mic).connect(destination)
+  } catch (err) {
+    releaseMic()
+    closeContext()
+    throw err
+  }
+  const context = ctx
+
+  let t0: number | null = null
+  let inner: VoiceRecorder
+  try {
+    inner = await startVoiceRecorder({
+      getUserMedia: () => Promise.resolve(destination.stream),
+      createRecorder: (stream) => {
+        const recorder = deps.createRecorder ? deps.createRecorder(stream) : new MediaRecorder(stream)
+        recorder.addEventListener('start', () => {
+          t0 = context.currentTime
+        })
+        return recorder
+      },
+      onEnded: () => {
+        releaseMic()
+        deps.onEnded?.()
+      },
+    })
+  } catch (err) {
+    releaseMic()
+    closeContext()
+    throw err
+  }
+
+  micTracks.forEach((track) =>
+    track.addEventListener?.('ended', () => {
+      destination.stream.getTracks().forEach((t) => t.dispatchEvent(new Event('ended')))
+    }),
+  )
+
+  return {
+    now: () => (t0 === null ? 0 : context.currentTime - t0 - TAKE_CLOCK_OFFSET_SECONDS),
+    stop: async () => {
+      const result = await inner.stop()
+      releaseMic()
+      closeContext()
+      return result
+    },
+    cancel: () => {
+      inner.cancel()
+      releaseMic()
+      closeContext()
+    },
+  }
+}
+
+let contextFactory: (() => AudioContext) | null = null
+let playbackContext: AudioContext | null = null
+let generation = 0
+const buffers = new Map<string, AudioBuffer>()
+const pending = new Map<string, Promise<AudioBuffer | null>>()
+const playing = new Set<() => void>()
+
+function getPlaybackContext(): AudioContext {
+  if (!playbackContext) playbackContext = (contextFactory ?? (() => new AudioContext()))()
+  return playbackContext
+}
+
+export function setTakeAudioContextFactory(factory: (() => AudioContext) | null): void {
+  contextFactory = factory
+  playbackContext = null
+}
+
+function toMono(ctx: AudioContext, buffer: AudioBuffer): AudioBuffer {
+  if (buffer.numberOfChannels <= 1) return buffer
+  const mono = ctx.createBuffer(1, buffer.length, buffer.sampleRate)
+  const out = mono.getChannelData(0)
+  const channels = buffer.numberOfChannels
+  for (let c = 0; c < channels; c++) {
+    const data = buffer.getChannelData(c)
+    for (let i = 0; i < out.length; i++) out[i] += data[i] / channels
+  }
+  return mono
+}
+
+export function decodeTakeAudio(key: string, blob: Blob): Promise<AudioBuffer | null> {
+  const cached = buffers.get(key)
+  if (cached) return Promise.resolve(cached)
+  const inFlight = pending.get(key)
+  if (inFlight) return inFlight
+  const ctx = getPlaybackContext()
+  const started = generation
+  const promise = blob
+    .arrayBuffer()
+    .then((data) => ctx.decodeAudioData(data))
+    .then(
+      (decoded) => {
+        const buffer = toMono(ctx, decoded)
+        if (started === generation) buffers.set(key, buffer)
+        return buffer
+      },
+      () => null,
+    )
+    .finally(() => {
+      if (pending.get(key) === promise) pending.delete(key)
+    })
+  pending.set(key, promise)
+  return promise
+}
+
+export function clearTakeAudio(): void {
+  generation++
+  buffers.clear()
+  pending.clear()
+  Array.from(playing).forEach((stop) => stop())
+}
+
+export function playTakeRange(
+  key: string,
+  offset: number,
+  duration: number,
+  onEnd?: () => void,
+): { stop(): void; extend(duration: number): void; position(): number } | null {
+  const buffer = buffers.get(key)
+  if (!buffer || !playbackContext) return null
+  const ctx = playbackContext
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+  const gain = ctx.createGain()
+  source.connect(gain)
+  gain.connect(ctx.destination)
+
+  const startAt = ctx.currentTime
+  let endAt = startAt + duration
+  let finished = false
+
+  const scheduleEnd = () => {
+    gain.gain.setValueAtTime(1, Math.max(startAt + FADE_SECONDS, endAt - FADE_SECONDS))
+    gain.gain.linearRampToValueAtTime(0, endAt)
+    source.stop(endAt)
+  }
+  const finish = () => {
+    if (finished) return
+    finished = true
+    playing.delete(stop)
+    onEnd?.()
+  }
+  const stop = () => {
+    if (finished) return
+    const now = ctx.currentTime
+    gain.gain.cancelScheduledValues(now)
+    gain.gain.setValueAtTime(gain.gain.value, now)
+    gain.gain.linearRampToValueAtTime(0, now + FADE_SECONDS)
+    source.stop(now + FADE_SECONDS)
+    finish()
+  }
+
+  source.onended = () => {
+    source.disconnect()
+    gain.disconnect()
+    finish()
+  }
+  gain.gain.setValueAtTime(0, startAt)
+  gain.gain.linearRampToValueAtTime(1, startAt + FADE_SECONDS)
+  source.start(startAt, offset)
+  scheduleEnd()
+  playing.add(stop)
+
+  return {
+    stop,
+    extend: (next: number) => {
+      if (finished) return
+      gain.gain.cancelScheduledValues(Math.max(startAt + FADE_SECONDS, endAt - FADE_SECONDS))
+      endAt = startAt + next
+      scheduleEnd()
+    },
+    position: () => offset + Math.min(Math.max(ctx.currentTime - startAt, 0), endAt - startAt),
+  }
+}

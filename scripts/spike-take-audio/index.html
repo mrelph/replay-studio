@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>take audio spike</title>
+  </head>
+  <body>
+    <script>
+      const BURSTS = [1, 30, 60]
+      const RECORD_SECONDS = 62
+      const BURST_SECONDS = 0.005
+      const TAKE_CLOCK_OFFSET_SECONDS = -0.091
+
+      async function run() {
+        const ctx = new AudioContext()
+        await ctx.resume()
+
+        const osc = ctx.createOscillator()
+        osc.frequency.value = 1000
+        const gate = ctx.createGain()
+        gate.gain.value = 0
+        const fakeMic = ctx.createMediaStreamDestination()
+        osc.connect(gate).connect(fakeMic)
+        osc.start()
+
+        // Same graph as startTakeRecorder: source -> destination -> MediaRecorder
+        const source = ctx.createMediaStreamSource(fakeMic.stream)
+        const destination = ctx.createMediaStreamDestination()
+        source.connect(destination)
+        const recorder = new MediaRecorder(destination.stream)
+        const chunks = []
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data)
+        }
+        let t0 = null
+        const started = new Promise((resolve) => {
+          recorder.onstart = () => {
+            t0 = ctx.currentTime
+            resolve()
+          }
+        })
+        const stopped = new Promise((resolve) => {
+          recorder.onstop = resolve
+        })
+        recorder.start()
+        await started
+
+        for (const at of BURSTS) {
+          gate.gain.setValueAtTime(1, t0 + at)
+          gate.gain.setValueAtTime(0, t0 + at + BURST_SECONDS)
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, RECORD_SECONDS * 1000))
+        const nowAtStop = ctx.currentTime - t0
+        recorder.stop()
+        await stopped
+        const blob = new Blob(chunks, { type: recorder.mimeType })
+        const decoded = await ctx.decodeAudioData(await blob.arrayBuffer())
+        const data = decoded.getChannelData(0)
+        const rate = decoded.sampleRate
+
+        const errors = BURSTS.map((at) => {
+          const from = Math.max(0, Math.floor((at - 0.5) * rate))
+          const to = Math.min(data.length, Math.floor((at + 0.5) * rate))
+          for (let i = from; i < to; i++) {
+            if (Math.abs(data[i]) > 0.1) return i / rate - at
+          }
+          return null
+        })
+        const found = errors.filter((e) => e !== null)
+        const spread = found.length === BURSTS.length ? Math.max(...found) - Math.min(...found) : null
+        const corrected = errors.map((e) => (e === null ? null : e + TAKE_CLOCK_OFFSET_SECONDS))
+        const pass = spread !== null && spread <= 0.01 && corrected.every((e) => e !== null && Math.abs(e) <= 0.02)
+        await ctx.close()
+        return {
+          mime: recorder.mimeType,
+          sampleRate: rate,
+          channels: decoded.numberOfChannels,
+          errors,
+          spread,
+          offset: TAKE_CLOCK_OFFSET_SECONDS,
+          correctedErrors: corrected,
+          decodedDuration: decoded.duration,
+          nowAtStop,
+          decodedMinusNow: decoded.duration - nowAtStop,
+          decodedMinusCorrectedNow: decoded.duration - (nowAtStop - TAKE_CLOCK_OFFSET_SECONDS),
+          pass,
+        }
+      }
+
+      window.spikeResult = run().catch((err) => ({ error: String(err), pass: false }))
+    </script>
+  </body>
+</html>
