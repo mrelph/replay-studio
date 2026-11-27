@@ -143,6 +143,17 @@ Mark a specific section of video for export:
 
 A tap under 0.3 seconds records nothing, and a clip stops by itself at 120 seconds. MP4 exports include your voice; GIFs are silent. Everything stays on your computer.
 
+### Recording a Take
+
+To talk through a whole play, record a take instead of a short clip.
+
+1. Press `Shift+N` (or the Record take button beside the mic button). Press it again to stop. It is a toggle, so you do not hold it
+2. Play, pause, step forward a frame at a time and draw while you talk. A pause holds that frame for as long as you stayed on it, and your voice runs through it
+3. A take also ends if you go backwards, click or drag the timeline, use a jump key, change the speed, reach the end or out point, or reach 10 minutes. A message tells you why
+4. Click a piece of the take on the Voice lane to hear it. `Delete` removes that piece, and the Delete take button removes the whole take
+
+Recording needs the speed control at 1x. Existing voice clips are silent while you record, and the take replaces older voice in the stretch it covers. Undo brings it back. MP4 exports include the take; GIFs are silent. Projects saved by 1.11.0 cannot be opened by 1.10.0.
+
 ### Exporting Your Work
 
 When you're ready to save your annotated video:
@@ -171,6 +182,7 @@ When you're ready to save your annotated video:
 | `A` | Arrow tool |
 | `V` | Select tool (move things) |
 | `N` (hold) | Record voice |
+| `Shift+N` | Record a take (press again to stop) |
 | `I` | Set In point |
 | `O` | Set Out point |
 | `Ctrl+Z` | Undo |

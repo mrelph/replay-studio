@@ -35,6 +35,7 @@ exactly. If you change a default binding in that file, update this doc too.
 | `H` | Freeze: stop on this frame and time it; press again (or Play) to resume and record the freeze. Drawing also adds freezes on its own (see Freeze frames). Also the ❄ button beside Play |
 | `W` | Slow motion: hold while the video plays; releasing saves that stretch as a 50% speed region (see Slow motion). Also the Slow button beside Freeze, which you press and hold |
 | `N` | Narration: hold to record your voice. Paused, the frame freezes for the length of the voice; playing, the voice goes over the video (see Narration). Also the mic button beside Slow, which you press and hold |
+| `Shift+N` | Record a take: talk while you play, pause, step and draw. Press again to stop (see Narration). Also the Record take button beside the mic button |
 | `→` | Next frame |
 | `←` | Previous frame |
 | `L` | Shuttle forward — tap again for 2x / 4x / 8x |
@@ -218,9 +219,35 @@ voice. Release to save it.
 - Clips show on the Voice lane. Click one to select it and hear it. `Delete` or
   `Backspace` (or the Delete button) removes it.
 - The microphone permission is asked the first time you record.
+- Recording needs the speed control at 1x.
 - Voice clips are saved in the project file with their audio. Undo and Redo
   cover them, in the same history as drawings.
 - MP4 exports (single, clips and reel) contain the voice. GIFs are silent.
+
+### Record a take
+
+Press **`Shift+N`** (or the Record take button beside the mic button) to start
+a take. Press it again to stop. It is a toggle, so you do not hold the key.
+While the take runs, the button shows the elapsed time.
+
+- Play, pause, step forward one frame at a time and draw as usual, and keep
+  talking. A pause holds that frame for as long as you stayed on it, with your
+  voice running through it. A pause under 0.2 seconds gets no hold.
+- Over moving video the game sound drops, as with a short clip.
+- A take ends, and is kept, when you press `Shift+N` or the button again, go
+  backwards, click or drag the timeline, use a jump key, change the playback
+  speed, reach the end of the video or the out point, or reach 10 minutes. A
+  message says why it stopped when you did not stop it.
+- Loading another video or project during a take discards it.
+- Existing voice clips are silent while you record a take. The take replaces
+  older voice in the stretch it covers. A take is one undo step, and Undo
+  brings the old voice back.
+- On the Voice lane a take shows as a joined group of pieces. Click a piece to
+  hear it. `Delete` removes that piece, and the Delete take button removes the
+  whole take.
+- Holding `N` does nothing while a take is running.
+- MP4 exports include the take with continuous speech. GIFs are silent.
+- Projects saved by 1.11.0 cannot be opened by 1.10.0.
 
 ## Zones
 

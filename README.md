@@ -52,6 +52,7 @@ See [RELEASING.md](RELEASING.md) for how releases are cut and what auto-update l
 - Hold `N` (or the mic button beside Freeze and Slow) to record your voice; a tap under 0.3 s records nothing, and a clip stops by itself at 120 s
 - Recorded on a paused frame, the frame freezes for as long as the voice lasts (or the frame's own freeze if that is longer); each frame holds one voice clip, and recording again replaces it
 - Recorded while the video plays, the voice goes over the moving video and the game sound drops; "Game sound under voice" in the timeline header sets Low, Off or Full
+- `Shift+N` (or the Record take button) records a take: talk while you play, pause, step and draw, then press it again to stop. A take stops by itself at 10 minutes
 - Clips show on the Voice lane: click one to select and hear it, then press Delete or Backspace (or the Delete button) to remove it. Undo and Redo cover them
 - The microphone permission is asked on first use. Everything stays on your computer
 
@@ -90,6 +91,7 @@ Press `?` in the app for the full list; most shortcuts can be rebound there. See
 | `H` | Freeze the current frame |
 | `W` (hold) | Slow motion while held |
 | `N` (hold) | Record voice while held |
+| `Shift+N` | Start / stop a take |
 | `V` `P` `A` `R` `C` `T` `S` | Select, Freehand, Arrow, Rectangle, Ellipse, Text, Spotlight |
 | `D` | Solid / Dashed |
 | `1`-`9` | Color presets |
