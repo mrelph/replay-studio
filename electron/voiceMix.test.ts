@@ -111,8 +111,15 @@ describe('voiceFilterParts', () => {
     })
     expect(parts[0]).toBe(
       '[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,atrim=start_sample=60000:end_sample=204000,' +
-        'asetpts=PTS-STARTPTS,afade=t=in:d=0.005,afade=t=out:st=2.995:d=0.005,adelay=delays=120000S:all=1[voice0]'
+        'asetpts=N/SR/TB,afade=t=in:d=0.005,afade=t=out:st=2.995:d=0.005,adelay=delays=120000S:all=1[voice0]'
     )
+  })
+
+  it('times an exact track\'s fades by its samples, not the recording\'s timestamps', () => {
+    const parts = voiceFilterParts('abase', 'aout', {
+      recordingInputs: [1], tracks: [run(0, 0, 0, 1.643)], duckWindows: [], duckGain: 0.25, totalDuration: 10,
+    })
+    expect(parts[0]).toContain('atrim=start_sample=0:end_sample=78864,asetpts=N/SR/TB,afade=t=in:d=0.005,afade=t=out:st=1.638:d=0.005,')
   })
 
   it('rounds sample positions and cuts an exact track at the output end', () => {

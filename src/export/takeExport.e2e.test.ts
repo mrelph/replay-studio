@@ -92,13 +92,18 @@ describeIfFfmpeg('a take exported by real ffmpeg', () => {
   /** The recording's own frequency around recording time r. */
   const recordingFrequency = (r: number) => frequency(recording, r - 0.01, r + 0.01)
 
-  async function exportTake(name: string, voiceClips: VoiceClip[], annotations: { startTime: number; freezeDuration: number; toolType?: string }[] = []) {
+  async function exportTake(
+    name: string,
+    voiceClips: VoiceClip[],
+    annotations: { startTime: number; freezeDuration: number; toolType?: string }[] = [],
+    takeFile = recordingFile,
+  ) {
     ready()
     const clip = { start: 0, end: 10 }
     const aligned = alignVoiceToCarriers(annotations, voiceClips, FPS)
     const { segments, frameCount } = buildOutputTimeline(clip, withVoiceFreezes(annotations, aligned, FPS), FPS, undefined, FPS)
     const placements = placeVoice(segments, clip, aligned, FPS)
-    const data = fs.readFileSync(recordingFile)
+    const data = fs.readFileSync(takeFile)
     const blob = { arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) } as unknown as Blob
     const mix = await buildVoiceMix(placements, 'low', (key) => (key === TAKE ? blob : undefined))
     expect(mix).toBeDefined()
@@ -201,5 +206,28 @@ describeIfFfmpeg('a take exported by real ffmpeg', () => {
     expect(placements[2].outStart).toBeCloseTo(7, 3)
     expectPlays(pcm, 7.5, 6.5)
     expect(mix.tracks).toHaveLength(2)
+  }, 60_000)
+
+  // A browser recording's timestamps are rounded to the millisecond and run a few ms off its samples; here they run 0.2% slow.
+  it('fades out the run a longer freeze on a stop frame cuts short, whatever the recording\'s timestamps', async () => {
+    ready()
+    const lagging = path.join(tmpDir, 'lagging.webm')
+    run(['-f', 'lavfi', '-i', `aevalsrc=0.5*sin(2*PI*(200*t+90*t*t)):s=${RATE}:d=10`, '-af', 'asetnsamples=n=960,asetpts=N/SR/TB*0.998', '-c:a', 'libopus', lagging])
+    const longer = [{ startTime: frameStart(30, FPS), freezeDuration: 4, toolType: 'freeze' }]
+    const { pcm, placements, mix } = await exportTake('longer-freeze', pieces(30), longer, lagging)
+    expect(mix.tracks).toHaveLength(2)
+    const first = mix.tracks.find((t) => t.offset === 0)!
+    expect(first.outStart).toBeCloseTo(frameStart(30, FPS), 9)
+    expect(first.duration).toBeCloseTo(3, 9)
+    expect(placements[1].outStart).toBeCloseTo(frameStart(30, FPS) + 4, 9)
+    const end = first.outStart + first.duration
+    let normalStep = 0
+    for (let i = Math.round((end - 0.1) * RATE); i < Math.round((end - 0.01) * RATE); i++) normalStep = Math.max(normalStep, Math.abs(pcm[i] - pcm[i - 1]))
+    expect(normalStep).toBeGreaterThan(0.02)
+    let cutStep = 0
+    for (let i = Math.round((end - 0.005) * RATE); i <= Math.round((end + 0.005) * RATE); i++) cutStep = Math.max(cutStep, Math.abs(pcm[i] - pcm[i - 1]))
+    expect(cutStep, `step at the run's end ${end.toFixed(4)} s`).toBeLessThanOrEqual(normalStep)
+    expect(rms(pcm, end - 0.001, 0.001)).toBeLessThan(rms(pcm, end - 0.02, 0.01) * 0.35)
+    expect(rms(pcm, end + 0.01, 0.5)).toBeLessThan(0.01)
   }, 60_000)
 })
