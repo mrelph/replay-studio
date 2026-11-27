@@ -663,6 +663,27 @@ describe('take recordings in the project file (1.6)', () => {
     expect(await readBytes(restored.audio.get('r1') as Blob)).toEqual(Array.from(bytesR))
   })
 
+  it('keeps a frozen take piece\'s hold through save and load', async () => {
+    const frozen: VoiceClip = { id: 'f1', startTime: 2, duration: 2.0333, frozen: true, mime, take: { id: 'T', offset: 3, hold: 2 } }
+    const { loaded } = await saveAndLoad([pieces[0], frozen])
+    const restored = restoreVoiceClips(loaded.voiceClips, loaded.voiceRecordings)
+    expect(restored.clips.find((c) => c.id === 'f1')).toEqual(frozen)
+    expect(restored.clips.find((c) => c.id === 'f1')?.take?.hold).toBe(2)
+  })
+
+  it('writes two takes as two recordings, each piece restored with its own take\'s audio', async () => {
+    const bytesU = Uint8Array.from([4, 5, 6, 7])
+    const two = new Map(store).set('U', new Blob([bytesU], { type: mime }))
+    const clips = [piece('a1', 'T', 0, 1, 1), piece('b1', 'U', 0, 1, 5), piece('a2', 'T', 1, 1, 2)]
+    const { project, loaded } = await saveAndLoad(clips, (id) => two.get(id))
+    expect(project.voiceRecordings?.map((r) => r.id).sort()).toEqual(['T', 'U'])
+    const restored = restoreVoiceClips(loaded.voiceClips, loaded.voiceRecordings)
+    expect(restored.clips).toEqual(clips)
+    expect(restored.clips.map((c) => c.take?.id)).toEqual(['T', 'U', 'T'])
+    expect(await readBytes(restored.audio.get('T') as Blob)).toEqual(Array.from(bytesT))
+    expect(await readBytes(restored.audio.get('U') as Blob)).toEqual(Array.from(bytesU))
+  })
+
   it('writes no voiceRecordings key when no clip is a take piece', async () => {
     const { project } = await saveAndLoad([release1])
     expect(project.version).toBe('1.6')
