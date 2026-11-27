@@ -9,9 +9,9 @@ import { previewHoldFor } from '@/utils/holdPreview'
 import { useSpeedPlayback } from '@/hooks/useSpeedPlayback'
 import { useVoiceStore } from '@/stores/voiceStore'
 import { DUCK_GAIN } from '@/utils/voiceClips'
-import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, crossedHold, hasHoldAhead, hasVoiceAhead, holdIdAt, holdsSkippedOnPlay, playVoiceClip, stopVoice, takeCarryPosition, takeHoldSeconds, takeSuccessor, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
+import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, crossedHold, hasHoldAhead, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeCarryPosition, takeHoldSeconds, takeSuccessor, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
-import { playerHolds, takeRunning } from '@/voice/takeRecording'
+import { playerHolds, takeLogging, takeResumeSkips, takeRunning } from '@/voice/takeRecording'
 
 interface VideoPlayerProps {
   src: string
@@ -135,8 +135,9 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
     // timeupdate comes about 4 times a second; while a playing clip or a hold lies ahead, the frame check runs on every frame.
     const watched = () => {
       const { clips } = useVoiceStore.getState()
+      if (hasVoiceAhead(clips, voiceCursorRef.current)) return true
       const holds = playerHolds(useDrawingStore.getState().annotations, clips, useVideoStore.getState().fps)
-      return hasVoiceAhead(clips, voiceCursorRef.current) || hasHoldAhead(holds, triggeredFreezesRef.current, lastTimeRef.current)
+      return hasHoldAhead(holds, triggeredFreezesRef.current, lastTimeRef.current)
     }
     const voiceFrames = createFrameLoop(video, () => {
       if (!forwardPlayback()) return false
@@ -285,11 +286,9 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
     // The first Play after drawing holds the frame for its freeze, revealing
     // the drawings in order, then plays on: what the export will show.
     const interceptPlay = () => {
-      if (!video.paused) return false
+      // During a take, Play resumes at once (handlePlay skips the frame's hold).
+      if (!video.paused || takeLogging()) return false
       const { pendingPreview, fps } = useVideoStore.getState()
-      // During a take, Play resumes at once: the frame's own hold does not fire on the way out.
-      for (const id of holdsSkippedOnPlay(video.currentTime, fps, takeRunning())) triggeredFreezesRef.current.add(id)
-      if (takeRunning()) return false
       const freeze = previewHoldFor(useDrawingStore.getState().annotations, useVoiceStore.getState().clips, pendingPreview, video.currentTime, fps)
       if (!freeze) return false
       useVideoStore.getState().setPendingPreview(null)
@@ -307,6 +306,8 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       heldRef.current = null
       const resumed = isFreezeResumeRef.current
       isFreezeResumeRef.current = false
+      // Every route to playback ends here, after any seek queued before it: during a take, the frame playback starts from does not hold.
+      for (const id of takeResumeSkips(video.currentTime, useVideoStore.getState().fps, resumed)) triggeredFreezesRef.current.add(id)
       // Going on from a hold (its own resume, or Play during it) starts the clips that waited on its frame.
       if (held && (resumed || freezeTimeoutRef.current)) startHeldVoices(held)
       else if (!resumed) startVoiceOnFrame()

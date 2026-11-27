@@ -9,7 +9,7 @@ import { decodeTakeAudio, playTakeRange } from './takeAudio'
 
 /** How far apart a sounding take source and the next piece's offset may be for the source to carry on into it. */
 export const TAKE_SEAM_SECONDS = 0.25
-/** How late a hold may fire (timeupdate comes about every 0.25 s, plus resume drift) and its frozen piece still carry on its predecessor's source. */
+/** How late a hold may fire (through the timeupdate fallback or during a forward shuttle, plus resume drift) and its frozen piece still carry on its predecessor's source. */
 export const TAKE_HOLD_LATENESS_SECONDS = 0.6
 
 export interface EffectiveHold {
@@ -130,15 +130,6 @@ export function hasVoiceAhead(clips: VoiceClip[], time: number): boolean {
   return clips.some((clip) => !clip.frozen && clip.startTime > time)
 }
 
-/** How far a frame check may start voices, from `from` to `curTime`: no further than the first hold not yet fired, which timeupdate fires (clips past it start after the hold, as voiceToStart has it). */
-export function voiceFrameEnd(holds: EffectiveHold[], triggered: ReadonlySet<string>, from: number, curTime: number): number {
-  let end = curTime
-  for (const hold of holds) {
-    if (!triggered.has(hold.id) && hold.time >= from && hold.time < end) end = hold.time
-  }
-  return end
-}
-
 /** The hold playback going prevTime → curTime fires: of those not yet fired with prevTime <= time <= curTime, the earliest by time (list order between equal times). */
 export function crossedHold(holds: EffectiveHold[], triggered: ReadonlySet<string>, prevTime: number, curTime: number): EffectiveHold | undefined {
   let fired: EffectiveHold | undefined
@@ -149,9 +140,9 @@ export function crossedHold(holds: EffectiveHold[], triggered: ReadonlySet<strin
   return fired
 }
 
-/** The holds Play from a frame paused at `time` must not fire: during a take, that frame's own, since Play resumes at once there; otherwise none. */
-export function holdsSkippedOnPlay(time: number, fps: number, taking: boolean): string[] {
-  return taking ? [holdIdAt(time, fps)] : []
+/** The holds a play event must mark fired: while a take is logging, any play but the player's own hold resume skips the hold on the frame it starts from (`time`), since Play resumes at once there; otherwise none. */
+export function holdsSkippedOnPlay(time: number, fps: number, logging: boolean, holdResume: boolean): string[] {
+  return logging && !holdResume ? [holdIdAt(time, fps)] : []
 }
 
 /** True when a hold not yet fired lies at or after `time`: only then does the player watch every frame for it. */

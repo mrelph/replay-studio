@@ -10,7 +10,7 @@ import { MAX_TAKE_SECONDS, newVoiceClipId } from '@/utils/voiceClips'
 import { canStartRecording, frozenStartTime, inAutoHold, openMicrophone, setTakeRunningProbe, voiceRecordingRunning } from './voiceRecording'
 import { decodeTakeAudio, startTakeRecorder, type TakeRecorder } from './takeAudio'
 import { buildTakePieces, playOutSeconds, type TakeStop } from './takePieces'
-import { effectiveHolds, stopVoice, type EffectiveHold } from './voicePlayback'
+import { effectiveHolds, holdsSkippedOnPlay, stopVoice, type EffectiveHold } from './voicePlayback'
 import type { Annotation } from '@/stores/drawingStore'
 import type { VoiceClip } from '@/types/voice'
 
@@ -62,6 +62,16 @@ export function takeRunning(): boolean {
   return phase !== 'idle'
 }
 
+/** True only while a take is attached and logging stops: not during the microphone wait, nor while its pieces are saved. */
+export function takeLogging(): boolean {
+  return phase === 'running'
+}
+
+/** The holds the video's play event marks fired (holdsSkippedOnPlay): while a take is logging, the frame playback starts from, unless the play is the player's own hold resume. */
+export function takeResumeSkips(time: number, fps: number, holdResume: boolean): string[] {
+  return holdsSkippedOnPlay(time, fps, takeLogging(), holdResume)
+}
+
 setTakeRunningProbe(takeRunning)
 
 /** Export dialogs call this before starting: true (with a toast) while a take runs. */
@@ -71,9 +81,17 @@ export function exportBlockedByTake(): boolean {
   return true
 }
 
+// The player asks on every video frame; the stores replace these arrays on every change.
+let holdsCache: { annotations: Annotation[]; clips: VoiceClip[]; fps: number; taking: boolean; holds: EffectiveHold[] } | null = null
+
 /** The holds the player fires: during a take, the annotations' alone, as the take's pieces and the export after the save count them. */
 export function playerHolds(annotations: Annotation[], clips: VoiceClip[], fps: number): EffectiveHold[] {
-  return effectiveHolds(annotations, takeRunning() ? [] : clips, fps)
+  const taking = takeRunning()
+  const last = holdsCache
+  if (last && last.annotations === annotations && last.clips === clips && last.fps === fps && last.taking === taking) return last.holds
+  const holds = effectiveHolds(annotations, taking ? [] : clips, fps)
+  holdsCache = { annotations, clips, fps, taking, holds }
+  return holds
 }
 
 /** Discards a running take because a new video or project is loading; toasts once. */

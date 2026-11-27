@@ -22,7 +22,6 @@ import {
   takeHoldSeconds,
   stopVoice,
   voiceCrossed,
-  voiceFrameEnd,
   voiceOnFrame,
   voiceToStart,
   voicesToStart,
@@ -143,23 +142,6 @@ describe('hasVoiceAhead', () => {
     expect(hasVoiceAhead([clip('f', 5, 1, true)], 0)).toBe(false)
     expect(hasVoiceAhead([clip('a', 5, 1, false)], 5)).toBe(false)
     expect(hasVoiceAhead([clip('a', 5, 1, false)], 4.99)).toBe(true)
-  })
-})
-
-describe('voiceFrameEnd', () => {
-  const hold = { id: 'hold-1', time: 5, seconds: 2 }
-
-  it('reaches the current time when no hold is pending in between', () => {
-    expect(voiceFrameEnd([], new Set(), 4, 5.2)).toBe(5.2)
-    expect(voiceFrameEnd([hold], new Set(['hold-1']), 4, 5.2)).toBe(5.2)
-    expect(voiceFrameEnd([hold], new Set(), 5.1, 5.2)).toBe(5.2)
-  })
-
-  it('stops at a hold timeupdate has not fired yet, the earliest of several', () => {
-    const later = { id: 'hold-2', time: 5.1, seconds: 1 }
-    expect(voiceFrameEnd([later, hold], new Set(), 4, 5.2)).toBe(5)
-    // Parked on the hold: no further until the hold fires.
-    expect(voiceFrameEnd([hold], new Set(), 5, 5.2)).toBe(5)
   })
 })
 
@@ -811,16 +793,17 @@ describe('holdsSkippedOnPlay', () => {
   it('during a take, Play from a paused frame skips that frame\'s hold: the first ticks after Play no longer fire it', () => {
     const triggered = new Set<string>()
     expect(crossedHold(holds, triggered, paused, timeForFrame(107, T30))?.id).toBe('hold-105')
-    for (const id of holdsSkippedOnPlay(paused, T30, true)) triggered.add(id)
+    for (const id of holdsSkippedOnPlay(paused, T30, true, false)) triggered.add(id)
     expect(crossedHold(holds, triggered, paused, timeForFrame(107, T30))).toBeUndefined()
   })
 
   it('a later frame\'s hold still fires when playback reaches it', () => {
-    const triggered = new Set(holdsSkippedOnPlay(paused, T30, true))
+    const triggered = new Set(holdsSkippedOnPlay(paused, T30, true, false))
     expect(crossedHold(holds, triggered, paused, timeForFrame(114, T30))?.id).toBe('hold-113')
   })
 
-  it('skips nothing outside a take', () => {
-    expect(holdsSkippedOnPlay(paused, T30, false)).toEqual([])
+  it('skips nothing outside a running take, nor on the player\'s own hold resume', () => {
+    expect(holdsSkippedOnPlay(paused, T30, false, false)).toEqual([])
+    expect(holdsSkippedOnPlay(paused, T30, true, true)).toEqual([])
   })
 })

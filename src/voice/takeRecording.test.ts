@@ -11,7 +11,7 @@ import type { VoiceRecorder } from './recorder'
 import type { TakeRecorder } from './takeAudio'
 import { decodeTakeAudio } from './takeAudio'
 import { beginVoiceRecording, cancelVoiceRecording, setVoiceRecorderFactory } from './voiceRecording'
-import { playVoiceClip, setVoicePlayerFactory } from './voicePlayback'
+import { crossedHold, playVoiceClip, setVoicePlayerFactory } from './voicePlayback'
 import { clearVoiceAudio, setVoiceAudio } from './voiceAudio'
 import {
   toggleTake,
@@ -23,6 +23,8 @@ import {
   exportBlockedByTake,
   playerHolds,
   discardTake,
+  takeLogging,
+  takeResumeSkips,
 } from './takeRecording'
 
 vi.mock('@/components/ui/Toast', () => ({ toast: vi.fn() }))
@@ -686,5 +688,98 @@ describe('take recording: final review fixes', () => {
     expect(cancel).toHaveBeenCalled()
     expect(toast).toHaveBeenCalledWith('error', 'The recording was lost: nothing saved')
     expect(addTake).not.toHaveBeenCalled()
+  })
+})
+
+describe('take recording: Play from a paused frame skips its hold', () => {
+  const T = (k: number) => timeForFrame(k, FPS)
+  const freezeOn = (k: number) => ({ id: `f${k}`, toolType: 'freeze', startTime: frameStart(k, FPS) + 0.00003, endTime: T(k) + 1, layer: 0, freezeDuration: 1.4 })
+
+  /** The player's play handler as VideoPlayer wires it: the fired set gets takeResumeSkips' ids. */
+  function wirePlay(video: FakeVideo, fired: Set<string>, holdResume = () => false) {
+    video.addEventListener('play', () => takeResumeSkips(video.currentTime, FPS, holdResume()).forEach((id) => fired.add(id)))
+  }
+
+  it('L from a stop (a play event with no interceptPlay call) skips the paused frame\'s hold, not a later one', async () => {
+    const video = new FakeVideo(true, T(105))
+    setup(video)
+    useDrawingStore.setState({ annotations: [freezeOn(105), freezeOn(113)] as never })
+    const intercept = vi.fn(() => false)
+    useVideoStore.setState({ isPlaying: false, interceptPlay: intercept })
+    await toggleTake()
+    expect(takeLogging()).toBe(true)
+    const fired = new Set<string>()
+    wirePlay(video, fired)
+    useVideoStore.getState().shuttleForward()
+    expect(video.paused).toBe(false)
+    expect(intercept).not.toHaveBeenCalled()
+    expect(useVideoStore.getState().shuttleBaseRate).toBeNull()
+    expect(takeRunning()).toBe(true)
+    const holds = playerHolds(useDrawingStore.getState().annotations, [], FPS)
+    expect(crossedHold(holds, fired, T(105), T(107))).toBeUndefined()
+    expect(crossedHold(holds, fired, T(105), T(114))?.id).toBe('hold-113')
+    useVideoStore.setState({ interceptPlay: null })
+  })
+
+  it('marks nothing during the microphone wait, then marks once the take logs', async () => {
+    const video = new FakeVideo(true, T(105))
+    setup(video)
+    window.electronAPI = { requestMicrophone: () => new Promise((r) => setTimeout(() => r(true), 500)) } as never
+    const pending = toggleTake()
+    expect(takeRunning()).toBe(true)
+    expect(takeLogging()).toBe(false)
+    const fired = new Set<string>()
+    wirePlay(video, fired)
+    video.play()
+    expect(fired.size).toBe(0)
+    video.pause()
+    await vi.advanceTimersByTimeAsync(500)
+    await pending
+    expect(takeLogging()).toBe(true)
+    video.play()
+    expect([...fired]).toEqual(['hold-105'])
+  })
+
+  it('marks nothing on the player\'s own hold resume, nor once the take is ending', async () => {
+    const video = new FakeVideo(true, T(105))
+    setup(video)
+    await toggleTake()
+    const fired = new Set<string>()
+    wirePlay(video, fired, () => true)
+    video.play()
+    expect(fired.size).toBe(0)
+    const ending = toggleTake()
+    expect(takeRunning()).toBe(true)
+    expect(takeLogging()).toBe(false)
+    expect(takeResumeSkips(T(105), FPS, false)).toEqual([])
+    await finish(ending)
+  })
+})
+
+describe('playerHolds cache', () => {
+  const annotations = [{ id: 'f', toolType: 'freeze', startTime: 1, endTime: 2, layer: 0, freezeDuration: 1 }] as never as Parameters<typeof playerHolds>[0]
+  const clips: VoiceClip[] = [{ id: 'v', startTime: 3, duration: 1, frozen: true, mime: 'audio/webm' }]
+
+  it('returns the same array for unchanged inputs and a new one when any input changes', async () => {
+    const first = playerHolds(annotations, clips, FPS)
+    expect(first).toHaveLength(2)
+    expect(playerHolds(annotations, clips, FPS)).toBe(first)
+    const otherAnnotations = [...annotations]
+    const byAnnotations = playerHolds(otherAnnotations, clips, FPS)
+    expect(byAnnotations).not.toBe(first)
+    expect(byAnnotations).toEqual(first)
+    const byClips = playerHolds(otherAnnotations, [...clips], FPS)
+    expect(byClips).not.toBe(byAnnotations)
+    const settled = playerHolds(annotations, clips, FPS)
+    expect(playerHolds(annotations, clips, FPS)).toBe(settled)
+    const byFps = playerHolds(annotations, clips, 25)
+    expect(byFps).not.toBe(settled)
+    const again = playerHolds(annotations, clips, FPS)
+    setup(new FakeVideo(false, 1))
+    await toggleTake()
+    const taking = playerHolds(annotations, clips, FPS)
+    expect(taking).not.toBe(again)
+    expect(taking).toHaveLength(1)
+    expect(playerHolds(annotations, clips, FPS)).toBe(taking)
   })
 })
