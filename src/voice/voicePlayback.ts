@@ -139,6 +139,21 @@ export function voiceFrameEnd(holds: EffectiveHold[], triggered: ReadonlySet<str
   return end
 }
 
+/** The hold playback going prevTime → curTime fires: of those not yet fired with prevTime <= time <= curTime, the earliest by time (list order between equal times). */
+export function crossedHold(holds: EffectiveHold[], triggered: ReadonlySet<string>, prevTime: number, curTime: number): EffectiveHold | undefined {
+  let fired: EffectiveHold | undefined
+  for (const hold of holds) {
+    if (triggered.has(hold.id) || hold.time < prevTime || hold.time > curTime) continue
+    if (!fired || hold.time < fired.time) fired = hold
+  }
+  return fired
+}
+
+/** True when a hold not yet fired lies at or after `time`: only then does the player watch every frame for it. */
+export function hasHoldAhead(holds: EffectiveHold[], triggered: ReadonlySet<string>, time: number): boolean {
+  return holds.some((hold) => !triggered.has(hold.id) && hold.time >= time)
+}
+
 interface FrameSource {
   requestVideoFrameCallback?: (callback: () => void) => number
   cancelVideoFrameCallback?: (handle: number) => void

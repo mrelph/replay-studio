@@ -10,8 +10,10 @@ import {
   advanceVoice,
   createFrameLoop,
   createPlayingVoiceDuck,
+  crossedHold,
   decodeTakes,
   effectiveHolds,
+  hasHoldAhead,
   hasVoiceAhead,
   holdIdAt,
   playVoiceClip,
@@ -724,5 +726,77 @@ describe('takeHoldSeconds', () => {
 
   it('a hold that starts a fresh source keeps its length', () => {
     expect(takeHoldSeconds(3, 6, null)).toBe(3)
+  })
+})
+
+describe('crossedHold', () => {
+  const T30 = 30
+  const at = (k: number, seconds = 1) => ({ id: `hold-${k}`, time: timeForFrame(k, T30) + 0.00003, seconds })
+
+  // The in-app test's take (t2): frozen pieces on 60, 103, 104 (voice only) and 105 (with the drawing's 1.4 s freeze), and 113.
+  const takePieces: VoiceClip[] = (
+    [
+      [2.0000333333333336, 1.515, true, 0, 1.515],
+      [2.0000333333333336, 1.4333333333333333, false, 1.515, null],
+      [3.4333666666666667, 1.602666666666667, true, 2.9483333333333333, 1.5693333333333337],
+      [3.4667000000000003, 1.0133333333333328, true, 4.551, 0.9799999999999995],
+      [3.5000333333333336, 2.7026666666666666, true, 5.564333333333333, 2.7026666666666666],
+      [3.5000333333333336, 0.2666666666666657, false, 8.267, null],
+      [3.7667, 2.7520000000000007, true, 8.533666666666665, 2.7520000000000007],
+      [3.7667, 0.9973333333333336, false, 11.285666666666666, null],
+    ] as const
+  ).map(([startTime, duration, frozen, offset, hold], i) => ({
+    id: `p${i}`, startTime, duration, frozen, mime: 'audio/webm',
+    take: hold === null ? { id: 'take', offset } : { id: 'take', offset, hold },
+  }))
+  const drawing = [ann('rect', 'rectangle', 3.5), ann('freeze', 'freeze', 3.5000333333333336, 1.4)]
+
+  it('fires the earliest crossed hold by time, not the first in list order', () => {
+    const holds = effectiveHolds(drawing, takePieces, T30)
+    expect(holds[0].id).toBe('hold-105')
+    const triggered = new Set(['hold-60'])
+    // One 250 ms timeupdate tick from frame 102 to past frame 105.
+    expect(crossedHold(holds, triggered, timeForFrame(102, T30), timeForFrame(106, T30))?.id).toBe('hold-103')
+    triggered.add('hold-103')
+    expect(crossedHold(holds, triggered, holds.find((h) => h.id === 'hold-103')!.time, timeForFrame(106, T30))?.id).toBe('hold-104')
+    triggered.add('hold-104')
+    expect(crossedHold(holds, triggered, timeForFrame(104, T30), timeForFrame(106, T30))?.id).toBe('hold-105')
+  })
+
+  it('skips a hold already fired', () => {
+    expect(crossedHold([at(10), at(12)], new Set(['hold-10']), 0, 1)?.id).toBe('hold-12')
+    expect(crossedHold([at(10)], new Set(['hold-10']), 0, 1)).toBeUndefined()
+  })
+
+  it('fires a hold exactly at prevTime and exactly at curTime', () => {
+    const hold = at(10)
+    expect(crossedHold([hold], new Set(), hold.time, hold.time + 0.2)).toBe(hold)
+    expect(crossedHold([hold], new Set(), hold.time - 0.2, hold.time)).toBe(hold)
+  })
+
+  it('fires none when no hold lies in the window', () => {
+    expect(crossedHold([], new Set(), 0, 5)).toBeUndefined()
+    expect(crossedHold([at(10), at(60)], new Set(), timeForFrame(11, T30), timeForFrame(59, T30))).toBeUndefined()
+  })
+
+  it('keeps list order between holds at the same time', () => {
+    const a = { id: 'a', time: 1, seconds: 1 }
+    const b = { id: 'b', time: 1, seconds: 2 }
+    expect(crossedHold([a, b], new Set(), 0, 2)).toBe(a)
+  })
+})
+
+describe('hasHoldAhead', () => {
+  const hold = { id: 'hold-10', time: 10 / 30 + 0.00003, seconds: 1 }
+
+  it('is true while a hold not yet fired lies at or after the time', () => {
+    expect(hasHoldAhead([hold], new Set(), 0)).toBe(true)
+    expect(hasHoldAhead([hold], new Set(), hold.time)).toBe(true)
+  })
+
+  it('is false once it has fired, when it is behind, or with no holds', () => {
+    expect(hasHoldAhead([hold], new Set(['hold-10']), 0)).toBe(false)
+    expect(hasHoldAhead([hold], new Set(), hold.time + 0.001)).toBe(false)
+    expect(hasHoldAhead([], new Set(), 0)).toBe(false)
   })
 })

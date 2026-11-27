@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   app, as it already did in exports.
 - Pressing Play during a hold no longer starts a voice clip a second time on
   top of itself.
+- Freezes now hold on their own frame. Before, playback could run a few
+  frames past a freeze and jump back to it, and a freeze on a frame just
+  before a drawing's freeze could be skipped.
 
 ## [1.10.0] - 2026-11-26
 

@@ -9,7 +9,7 @@ import { previewHoldFor } from '@/utils/holdPreview'
 import { useSpeedPlayback } from '@/hooks/useSpeedPlayback'
 import { useVoiceStore } from '@/stores/voiceStore'
 import { DUCK_GAIN } from '@/utils/voiceClips'
-import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeCarryPosition, takeHoldSeconds, takeSuccessor, voiceFrameEnd, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
+import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, crossedHold, hasHoldAhead, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeCarryPosition, takeHoldSeconds, takeSuccessor, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
 import { playerHolds, takeRunning } from '@/voice/takeRecording'
 
@@ -132,18 +132,22 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       const { reverseRate, shuttleBaseRate } = useVideoStore.getState()
       return !video.paused && reverseRate === 0 && shuttleBaseRate === null
     }
-    // timeupdate comes about 4 times a second; while a playing clip lies ahead, its start is checked on every frame.
+    // timeupdate comes about 4 times a second; while a playing clip or a hold lies ahead, the frame check runs on every frame.
+    const watched = () => {
+      const { clips } = useVoiceStore.getState()
+      const holds = playerHolds(useDrawingStore.getState().annotations, clips, useVideoStore.getState().fps)
+      return hasVoiceAhead(clips, voiceCursorRef.current) || hasHoldAhead(holds, triggeredFreezesRef.current, lastTimeRef.current)
+    }
     const voiceFrames = createFrameLoop(video, () => {
       if (!forwardPlayback()) return false
-      const { clips } = useVoiceStore.getState()
-      const { fps } = useVideoStore.getState()
-      const holds = playerHolds(useDrawingStore.getState().annotations, clips, fps)
-      const end = voiceFrameEnd(holds, triggeredFreezesRef.current, voiceCursorRef.current, video.currentTime)
-      startVoicesThrough(clips, end, end < video.currentTime)
-      return hasVoiceAhead(clips, voiceCursorRef.current)
+      // The out point is timeupdate's to enforce.
+      const { outPoint } = useVideoStore.getState()
+      if (outPoint !== null && video.currentTime >= outPoint) return false
+      fireCrossedHold()
+      return forwardPlayback() && watched()
     })
     const watchVoiceFrames = () => {
-      if (!voiceFrames.running && forwardPlayback() && hasVoiceAhead(useVoiceStore.getState().clips, voiceCursorRef.current)) voiceFrames.start()
+      if (!voiceFrames.running && forwardPlayback() && watched()) voiceFrames.start()
     }
     const stopHoldVoice = () => {
       holdVoiceStopRef.current?.()
@@ -203,6 +207,19 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       }, seconds * 1000)
     }
 
+    // Freeze frame logic: the earliest hold crossed since the last timeupdate fires. timeupdate and the frame check share it, so a hold fires once.
+    const fireCrossedHold = () => {
+      const curTime = video.currentTime
+      const { clips } = useVoiceStore.getState()
+      const { reverseRate, shuttleBaseRate, fps } = useVideoStore.getState()
+      const fired = crossedHold(playerHolds(useDrawingStore.getState().annotations, clips, fps), triggeredFreezesRef.current, lastTimeRef.current, curTime)
+      if (fired) triggeredFreezesRef.current.add(fired.id)
+      // A clip past the hold starts after it, when playback crosses it again.
+      if (reverseRate === 0 && shuttleBaseRate === null) startVoicesThrough(clips, fired?.time ?? curTime, fired !== undefined)
+      // After the clip: both sound, as in the export.
+      if (fired) startHold(fired)
+    }
+
     const handleTimeUpdate = () => {
       const { inPoint, outPoint, isLooping } = useVideoStore.getState()
 
@@ -218,28 +235,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
 
       setCurrentTime(video.currentTime)
 
-      // Freeze frame logic: detect when playback crosses a hold's time
-      if (!video.paused) {
-        const prevTime = lastTimeRef.current
-        const curTime = video.currentTime
-        const { clips } = useVoiceStore.getState()
-        const { reverseRate, shuttleBaseRate, fps } = useVideoStore.getState()
-        let fired: EffectiveHold | null = null
-        for (const hold of playerHolds(useDrawingStore.getState().annotations, clips, fps)) {
-          if (triggeredFreezesRef.current.has(hold.id)) continue
-
-          // Trigger if we crossed the hold's time between the last update and now
-          if (prevTime <= hold.time && curTime >= hold.time) {
-            triggeredFreezesRef.current.add(hold.id)
-            fired = hold
-            break
-          }
-        }
-        // A clip past the hold starts after it, when playback crosses it again.
-        if (reverseRate === 0 && shuttleBaseRate === null) startVoicesThrough(clips, fired?.time ?? curTime, fired !== null)
-        // After the clip: both sound, as in the export.
-        if (fired) startHold(fired)
-      }
+      if (!video.paused) fireCrossedHold()
       lastTimeRef.current = video.currentTime
       // Never back: a clip the frame check started must not start again.
       voiceCursorRef.current = Math.max(voiceCursorRef.current, video.currentTime)
