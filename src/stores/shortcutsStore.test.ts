@@ -34,6 +34,14 @@ describe('shortcutsStore', () => {
     expect(onN.map((d) => d.action)).toEqual(['video.voice'])
   })
 
+  it('binds Shift+N to recording a take, apart from the hold-to-record N', () => {
+    const take = DEFAULT_SHORTCUTS.find((d) => d.action === 'video.voiceTake')
+    expect(take).toMatchObject({ label: 'Voice: record a take', category: 'Video Playback', binding: { key: 'n', shift: true } })
+    const { getActionForKey } = useShortcutsStore.getState()
+    expect(getActionForKey('n', false, true, false)).toBe('video.voiceTake')
+    expect(getActionForKey('n', false, false, false)).toBe('video.voice')
+  })
+
   it('Shift+Ctrl/Cmd+Z redoes without disturbing Undo or Ctrl+Y', () => {
     const { getActionForKey } = useShortcutsStore.getState()
     expect(getActionForKey('z', true, true, false)).toBe('edit.redo')

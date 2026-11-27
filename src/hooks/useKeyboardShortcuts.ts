@@ -12,6 +12,7 @@ import { toast } from '@/components/ui'
 import { stepFrames } from '@/utils/frames'
 import { dashSelected } from '@/utils/dashSelected'
 import { beginVoiceRecording, endVoiceRecording } from '@/voice/voiceRecording'
+import { toggleTake, takeRunning } from '@/voice/takeRecording'
 
 /**
  * Moves an In or Out edge by whole frames: the selected clip's edge when a
@@ -278,7 +279,12 @@ export function useKeyboardShortcuts() {
 
       case 'video.voice':
         e.preventDefault()
-        if (!e.repeat) void beginVoiceRecording()
+        if (!e.repeat && !takeRunning()) void beginVoiceRecording()
+        return
+
+      case 'video.voiceTake':
+        e.preventDefault()
+        if (!e.repeat) void toggleTake()
         return
 
       case 'tool.toggleDash': {

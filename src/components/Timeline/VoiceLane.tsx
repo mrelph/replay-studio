@@ -4,6 +4,7 @@ import { useSpeedStore } from '@/stores/speedStore'
 import { useDrawingStore } from '@/stores/drawingStore'
 import { Button, Select } from '@/components/ui'
 import { playVoiceClip, stopVoice } from '@/voice/voicePlayback'
+import { voiceHoldSeconds, takeRange } from '@/utils/voiceClips'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 
 function formatSeconds(seconds: number): string {
@@ -11,13 +12,75 @@ function formatSeconds(seconds: number): string {
 }
 
 function voiceTitle(clip: VoiceClip): string {
-  return `Voice, ${formatSeconds(clip.duration)}, ${clip.frozen ? 'on a frozen frame' : 'over the video'}`
+  const seconds = clip.take ? voiceHoldSeconds(clip) : clip.duration
+  return `Voice, ${formatSeconds(seconds)}, ${clip.frozen ? 'on a frozen frame' : 'over the video'}${clip.take ? ', part of a take' : ''}`
+}
+
+type LaneItem = { kind: 'clip'; clip: VoiceClip } | { kind: 'take'; id: string; pieces: VoiceClip[] }
+
+function laneItems(clips: VoiceClip[]): LaneItem[] {
+  const items: LaneItem[] = []
+  const takes = new Map<string, VoiceClip[]>()
+  for (const clip of clips) {
+    if (!clip.take) {
+      items.push({ kind: 'clip', clip })
+      continue
+    }
+    const pieces = takes.get(clip.take.id)
+    if (pieces) {
+      pieces.push(clip)
+    } else {
+      const created = [clip]
+      takes.set(clip.take.id, created)
+      items.push({ kind: 'take', id: clip.take.id, pieces: created })
+    }
+  }
+  return items
 }
 
 function selectVoiceClip(id: string) {
   useDrawingStore.getState().selectAnnotation(null)
   useSpeedStore.getState().select(null)
   useVoiceStore.getState().select(id)
+}
+
+function VoiceBar({ clip, duration, selected }: { clip: VoiceClip; duration: number; selected: boolean }) {
+  const style = clip.frozen
+    ? { left: `${(clip.startTime / duration) * 100}%`, width: 14 }
+    : { left: `${(clip.startTime / duration) * 100}%`, width: `${(clip.duration / duration) * 100}%`, minWidth: 10 }
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={voiceTitle(clip)}
+      aria-pressed={selected}
+      title={voiceTitle(clip)}
+      className={`absolute top-0.5 bottom-0.5 rounded-sm cursor-pointer bg-accent overflow-hidden flex items-center justify-center pointer-events-auto ${
+        selected ? 'ring-2 ring-accent-hover z-10' : 'opacity-85 hover:opacity-100'
+      }`}
+      style={style}
+      onClick={(e) => {
+        e.stopPropagation()
+        selectVoiceClip(clip.id)
+        playVoiceClip(clip)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          selectVoiceClip(clip.id)
+          playVoiceClip(clip)
+        }
+      }}
+    >
+      {clip.frozen ? (
+        <Mic className="w-2.5 h-2.5 text-accent-text pointer-events-none" aria-hidden="true" />
+      ) : (
+        <span className="text-[10px] font-medium text-accent-text leading-none truncate px-1 pointer-events-none">
+          {formatSeconds(clip.duration)}
+        </span>
+      )}
+    </div>
+  )
 }
 
 export default function VoiceLane({ duration, topClass }: { duration: number; topClass: string }) {
@@ -34,43 +97,25 @@ export default function VoiceLane({ duration, topClass }: { duration: number; to
         stopVoice('preview')
       }}
     >
-      {clips.map((clip) => {
-        const isSelected = selectedId === clip.id
-        const style = clip.frozen
-          ? { left: `${(clip.startTime / duration) * 100}%`, width: 14 }
-          : { left: `${(clip.startTime / duration) * 100}%`, width: `${(clip.duration / duration) * 100}%`, minWidth: 10 }
+      {laneItems(clips).map((item) => {
+        if (item.kind === 'clip') return <VoiceBar key={item.clip.id} clip={item.clip} duration={duration} selected={selectedId === item.clip.id} />
+        const range = takeRange(item.pieces)
+        const total = item.pieces.reduce((sum, piece) => sum + voiceHoldSeconds(piece), 0)
         return (
           <div
-            key={clip.id}
-            role="button"
-            tabIndex={0}
-            aria-label={voiceTitle(clip)}
-            aria-pressed={isSelected}
-            title={voiceTitle(clip)}
-            className={`absolute top-0.5 bottom-0.5 rounded-sm cursor-pointer bg-accent overflow-hidden flex items-center justify-center ${
-              isSelected ? 'ring-2 ring-accent-hover z-10' : 'opacity-85 hover:opacity-100'
-            }`}
-            style={style}
-            onClick={(e) => {
-              e.stopPropagation()
-              selectVoiceClip(clip.id)
-              playVoiceClip(clip)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                selectVoiceClip(clip.id)
-                playVoiceClip(clip)
-              }
-            }}
+            key={item.id}
+            role="group"
+            aria-label={`Take, ${item.pieces.length} pieces, ${formatSeconds(total)}`}
+            className="absolute inset-0 pointer-events-none"
           >
-            {clip.frozen ? (
-              <Mic className="w-2.5 h-2.5 text-accent-text pointer-events-none" aria-hidden="true" />
-            ) : (
-              <span className="text-[10px] font-medium text-accent-text leading-none truncate px-1 pointer-events-none">
-                {formatSeconds(clip.duration)}
-              </span>
-            )}
+            <div
+              aria-hidden="true"
+              className="absolute top-1/2 h-px bg-accent"
+              style={{ left: `${(range.start / duration) * 100}%`, width: `${((range.end - range.start) / duration) * 100}%` }}
+            />
+            {item.pieces.map((piece) => (
+              <VoiceBar key={piece.id} clip={piece} duration={duration} selected={selectedId === piece.id} />
+            ))}
           </div>
         )
       })}
@@ -103,6 +148,8 @@ export function VoiceDuckSelect() {
 
 export function VoiceClipDetails({ clip }: { clip: VoiceClip }) {
   const remove = useVoiceStore((s) => s.remove)
+  const removeTake = useVoiceStore((s) => s.removeTake)
+  const takeId = clip.take?.id
   return (
     <div className="mt-2 p-3 bg-surface-sunken rounded-lg flex items-center gap-4 flex-wrap">
       <span className="text-xs text-text-tertiary">{voiceTitle(clip)}</span>
@@ -117,6 +164,18 @@ export function VoiceClipDetails({ clip }: { clip: VoiceClip }) {
       >
         Delete
       </Button>
+      {takeId && (
+        <Button
+          onClick={() => {
+            stopVoice()
+            removeTake(takeId)
+          }}
+          variant="danger"
+          size="sm"
+        >
+          Delete take
+        </Button>
+      )}
     </div>
   )
 }

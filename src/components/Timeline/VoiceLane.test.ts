@@ -11,6 +11,16 @@ vi.mock('@/voice/voicePlayback', () => ({ playVoiceClip: vi.fn(), stopVoice: vi.
 const playing: VoiceClip = { id: 'v1', startTime: 2, duration: 2.4, frozen: false, mime: 'audio/webm' }
 const frozen: VoiceClip = { id: 'v2', startTime: 8, duration: 3, frozen: true, mime: 'audio/webm' }
 
+const piece = (id: string, startTime: number, duration: number, frozen: boolean, offset: number, hold?: number): VoiceClip => ({
+  id,
+  startTime,
+  duration,
+  frozen,
+  mime: 'audio/webm',
+  take: { id: 't1', offset, ...(hold === undefined ? {} : { hold }) },
+})
+const takePieces = [piece('p1', 1, 3, false, 0), piece('p2', 4, 0, true, 3, 2), piece('p3', 4, 3, false, 5)]
+
 describe('VoiceLane', () => {
   let root: Root
   let container: HTMLDivElement
@@ -79,6 +89,63 @@ describe('VoiceLane', () => {
     const del = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Delete') as HTMLElement
     await act(async () => del.click())
     expect(useVoiceStore.getState().clips).toHaveLength(0)
+  })
+
+  it('wraps the pieces of one take in one group, each piece still a button', async () => {
+    useVoiceStore.setState({ clips: [playing, ...takePieces] })
+    await render()
+    const groups = container.querySelectorAll('[role="group"]')
+    expect(groups).toHaveLength(1)
+    expect(groups[0].getAttribute('aria-label')).toBe('Take, 3 pieces, 8.0s')
+    expect(groups[0].querySelectorAll('[role="button"]')).toHaveLength(3)
+    expect(container.querySelectorAll('[role="button"]')).toHaveLength(4)
+  })
+
+  it('titles a frozen take piece by its hold', async () => {
+    useVoiceStore.setState({ clips: takePieces })
+    await render()
+    const bars = container.querySelectorAll('[role="button"]')
+    expect(bars[1].getAttribute('title')).toBe('Voice, 2.0s, on a frozen frame, part of a take')
+    expect(bars[0].getAttribute('title')).toBe('Voice, 3.0s, over the video, part of a take')
+  })
+
+  it('a take piece is selected and played on click', async () => {
+    useVoiceStore.setState({ clips: takePieces })
+    await render()
+    await act(async () => (container.querySelectorAll('[role="button"]')[2] as HTMLElement).click())
+    expect(useVoiceStore.getState().selectedId).toBe('p3')
+    expect(playVoiceClip).toHaveBeenCalledWith(takePieces[2])
+  })
+
+  it('has no group without a take', async () => {
+    useVoiceStore.setState({ clips: [playing, frozen] })
+    await render()
+    expect(container.querySelector('[role="group"]')).toBeNull()
+  })
+
+  it('offers Delete and Delete take for a take piece', async () => {
+    useVoiceStore.setState({ clips: [playing, ...takePieces], selectedId: 'p2' })
+    await render()
+    const names = [...container.querySelectorAll('button')].map((b) => b.textContent)
+    expect(names).toContain('Delete')
+    expect(names).toContain('Delete take')
+    const del = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Delete') as HTMLElement
+    await act(async () => del.click())
+    expect(useVoiceStore.getState().clips.map((c) => c.id)).toEqual(['v1', 'p1', 'p3'])
+  })
+
+  it('Delete take removes every piece of the take', async () => {
+    useVoiceStore.setState({ clips: [playing, ...takePieces], selectedId: 'p2' })
+    await render()
+    const del = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Delete take') as HTMLElement
+    await act(async () => del.click())
+    expect(useVoiceStore.getState().clips.map((c) => c.id)).toEqual(['v1'])
+  })
+
+  it('offers only Delete for a release 1 clip', async () => {
+    useVoiceStore.setState({ clips: [playing], selectedId: 'v1' })
+    await render()
+    expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Delete'])
   })
 
   it('sets the duck from the select', async () => {
