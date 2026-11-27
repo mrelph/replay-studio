@@ -10,7 +10,8 @@ export const MAX_VOICE_PIECES_PER_CLIP = 400
 const MIN_PLACED_SECONDS = 0.05
 const MERGE_GAP_SECONDS = 0.3
 const JOIN_OFFSET_EPSILON = 1e-6
-const JOIN_OUT_EPSILON = 1e-5
+/** Fraction of a source frame a take's next piece may start off its run's end in the output and still join it. */
+const JOIN_OUT_FRAMES = 0.5
 
 export interface VoicePlacement {
   id: string
@@ -22,6 +23,8 @@ export interface VoicePlacement {
   outStart: number
   duration: number
   duck: boolean
+  /** Take pieces: the source frame rate they were placed at, for the join tolerance. */
+  fps?: number
 }
 
 type CarrierLike = FreezeAnnotationLike & { toolType?: string }
@@ -75,14 +78,19 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
     total += segmentOutputDuration(segment)
   }
 
+  const heldEndOf = (voice: AlignedVoiceClip): number | null => {
+    const frame = frameIndexAt(voice.startTime, fps)
+    let held = -1
+    segments.forEach((s, i) => {
+      if (s.kind === 'hold' && frameIndexAt(s.srcTime, fps) === frame) held = i
+    })
+    return held < 0 ? null : starts[held] + segmentOutputDuration(segments[held])
+  }
+
   const outStartOf = (voice: AlignedVoiceClip): number | null => {
     if (voice.take && !voice.frozen) {
-      const frame = frameIndexAt(voice.startTime, fps)
-      let held = -1
-      segments.forEach((s, i) => {
-        if (s.kind === 'hold' && frameIndexAt(s.srcTime, fps) === frame) held = i
-      })
-      if (held >= 0) return starts[held] + segmentOutputDuration(segments[held])
+      const heldEnd = heldEndOf(voice)
+      if (heldEnd !== null) return heldEnd
     }
     if (voice.frozen) {
       const frame = frameIndexAt(voice.startTime, fps)
@@ -105,17 +113,21 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
     if (!inClip(clip, voice, fps)) continue
     const outStart = outStartOf(voice)
     if (outStart === null) continue
-    const duration = Math.min(voice.duration, total - outStart)
+    // A playing take piece kept on the in point's frame with no hold there starts at the in point.
+    const lead = voice.take && !voice.frozen && heldEndOf(voice) === null ? Math.max(0, clip.start - voice.startTime) : 0
+    const duration = Math.min(voice.duration - lead, total - outStart)
     if (voice.take ? !(duration > 0) : duration < MIN_PLACED_SECONDS) continue
-    placements.push({
+    const placement: VoicePlacement = {
       id: voice.id,
       key: voiceAudioKey(voice),
-      offset: voice.take?.offset ?? 0,
+      offset: (voice.take?.offset ?? 0) + lead,
       take: voice.take !== undefined,
       outStart,
       duration,
       duck: !voice.frozen || voice.take !== undefined,
-    })
+    }
+    if (voice.take) placement.fps = fps
+    placements.push(placement)
   }
   return placements
 }
@@ -144,7 +156,7 @@ function mergeWindows(windows: { start: number; end: number }[]): { start: numbe
 
 type Run = { offset: number; outStart: number; duration: number }
 
-/** Each take's placements in output order, joined while they run on in both the recording and the output. Keyed by the placement that starts each run. */
+/** Each take's placements in output order, joined while they run on in the recording and start within half a frame of the run's end in the output. A run keeps its first piece's outStart and lasts the sum of its pieces. Keyed by the placement that starts each run. */
 function takeRuns(placements: VoicePlacement[]): Map<VoicePlacement, Run> {
   const byKey = new Map<string, VoicePlacement[]>()
   for (const placement of placements) {
@@ -160,9 +172,10 @@ function takeRuns(placements: VoicePlacement[]): Map<VoicePlacement, Run> {
       if (
         run &&
         Math.abs(placement.offset - (run.offset + run.duration)) <= JOIN_OFFSET_EPSILON &&
-        Math.abs(placement.outStart - (run.outStart + run.duration)) <= JOIN_OUT_EPSILON
+        placement.fps !== undefined &&
+        Math.abs(placement.outStart - (run.outStart + run.duration)) <= JOIN_OUT_FRAMES / placement.fps
       ) {
-        run.duration = placement.outStart + placement.duration - run.outStart
+        run.duration += placement.duration
         continue
       }
       run = { offset: placement.offset, outStart: placement.outStart, duration: placement.duration }

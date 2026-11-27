@@ -1320,6 +1320,7 @@ describe('voice temp files', () => {
     expect(started.ok).toBe(true)
     if (!started.ok) return
     const created = Array.from(replayDirs()).filter((name) => !before.has(name))
+    expect(created).toHaveLength(1)
     const dir = path.join(os.tmpdir(), created[0])
     expect(fs.readdirSync(dir).filter((name) => name.startsWith('voice-')).sort()).toEqual(['voice-0.webm', 'voice-1.webm'])
     expect(Array.from(fs.readFileSync(path.join(dir, 'voice-0.webm')))).toEqual([1, 2, 3])

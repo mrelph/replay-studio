@@ -123,6 +123,14 @@ describe('voiceFilterParts', () => {
     expect(parts[0]).toContain('afade=t=out:st=0.99499:d=0.005,adelay=delays=432000S:all=1')
   })
 
+  it('prints sample positions at the 86400 s limit as plain integers', () => {
+    const parts = voiceFilterParts('abase', 'aout', {
+      recordingInputs: [1], tracks: [run(0, 86400, 86399, 1)], duckWindows: [], duckGain: 0.25, totalDuration: 86400,
+    })
+    expect(parts[0]).toContain('atrim=start_sample=4147200000:end_sample=4147248000,')
+    expect(parts[0]).toContain('adelay=delays=4147152000S:all=1')
+  })
+
   it('splits a recording used by two tracks and reads one used once directly', () => {
     const parts = voiceFilterParts('abase', 'aout', {
       recordingInputs: [2, 3],
@@ -175,6 +183,14 @@ describe('validateVoiceMix', () => {
     expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, -0.1, true)] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, Number.POSITIVE_INFINITY, true)] }))).not.toBeNull()
     expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, 2.5, true)] }))).toBeNull()
+  })
+
+  it('refuses an offset, outStart or duration above 86400 s', () => {
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, 86400, true)] }))).toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, 86400.5, true)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(86401, 1)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 86401)] }))).not.toBeNull()
+    expect(validateVoiceMix(mix({ tracks: [track(0, 1, 0, 1e300, true)] }))).not.toBeNull()
   })
 
   it('allows 40 recordings with 400 tracks and refuses 41 recordings or 401 tracks', () => {
@@ -434,6 +450,35 @@ describeIfFfmpeg('voice mixed by real ffmpeg', () => {
     expect(at(1.1)).toBeGreaterThan(peak * 0.5)
     expect(at(3.6)).toBeGreaterThan(peak * 0.5)
     for (const t of [0.4, 2, 2.9, 4.5, 5.5]) expect(at(t), `1000 Hz at ${t} s`).toBeLessThan(peak * 0.05)
+  }, 60_000)
+
+  // The renderer joins the pieces (src/export/voiceMix.test.ts 'seams off the frame start'); tsconfig.node.json does not
+  // take renderer modules, so this sends the mix it produces for that take: one exact run.
+  it('(e) plays a joined three-piece take with seams off the frame start with no dip at the seams', async () => {
+    ready()
+    const toneFile = path.join(tmpDir, 'tone4.webm')
+    generate(['-f', 'lavfi', '-i', 'sine=frequency=1000:duration=4', '-c:a', 'libopus', toneFile])
+    // Pieces of 1 s placed at timeForFrame(30) = (30 + 0.001) / 30, then at frameStart 2 and 3 (a drawn-on pause).
+    const first = (30 + 0.001) / FPS
+    const mix: VoiceMix = {
+      recordings: [fs.readFileSync(toneFile)],
+      tracks: [{ recording: 0, offset: 0, outStart: first, duration: 3, exact: true }],
+      duckWindows: [{ start: first, end: first + 3 }],
+      duckGain: 0.25,
+    }
+    const pcm = await encode('take-seams', silentSource, [{ kind: 'play', srcStart: 0, srcEnd: 6 }], mix, 6 * FPS)
+    const rms = (from: number, seconds: number) => {
+      const a = Math.round(from * RATE)
+      const n = Math.round(seconds * RATE)
+      let sum = 0
+      for (let i = a; i < a + n; i++) sum += pcm[i] * pcm[i]
+      return Math.sqrt(sum / n)
+    }
+    const tone = rms(1.3, 0.5)
+    expect(tone).toBeGreaterThan(0.02)
+    for (const seam of [first + 1, first + 2]) {
+      for (let t = seam - 0.05; t <= seam + 0.045; t += 0.0025) expect(rms(t, 0.005), `RMS at ${t.toFixed(4)} s`).toBeGreaterThan(tone * 0.5)
+    }
   }, 60_000)
 
   it('(c) gives a source with no audio an audio stream carrying the voice', async () => {

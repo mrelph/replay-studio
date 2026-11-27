@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import type { OutputSegment } from '@/types/clip'
 import type { VoiceClip } from '@/types/voice'
-import { timeForFrame } from '@/utils/frames'
-import { buildOutputTimeline } from './outputTimeline'
+import { frameStart, timeForFrame } from '@/utils/frames'
+import { buildOutputTimeline, exportSpeedSteps } from './outputTimeline'
 import { alignVoiceToCarriers, buildVoiceMix, placeVoice, voiceLimitError, withVoiceFreezes } from './voiceMix'
 
 const voice = (id: string, startTime: number, duration: number, frozen: boolean): VoiceClip => ({
@@ -239,9 +239,15 @@ describe('takes', () => {
   // Task 3's first case: hold on 2.0 for 3 s, play 2.0 to 5.0, hold on 5.0 for 2 s.
   const unedited = () => [piece('p0', 2, 3, true, 0, 3), piece('p1', 2, 3, false, 3), piece('p2', 5, 2, true, 6, 2)]
   const blob = { arrayBuffer: async () => new Uint8Array([9, 9]).buffer } as unknown as Blob
-  const place = (clip: { start: number; end: number }, annotations: { startTime: number; freezeDuration: number; toolType?: string }[], pieces: VoiceClip[]) => {
+  const place = (
+    clip: { start: number; end: number },
+    annotations: { startTime: number; freezeDuration: number; toolType?: string }[],
+    pieces: VoiceClip[],
+    speedRegions: { start: number; end: number; speed: number }[] = [],
+  ) => {
     const aligned = alignVoiceToCarriers(annotations, pieces, 30)
-    const { segments } = buildOutputTimeline(clip, withVoiceFreezes(annotations, aligned, 30), 30)
+    const steps = exportSpeedSteps(speedRegions, { duration: 20, fps: 30 })
+    const { segments } = buildOutputTimeline(clip, withVoiceFreezes(annotations, aligned, 30), 30, steps, 30)
     return placeVoice(segments, clip, aligned, 30)
   }
   const mixOf = async (placements: ReturnType<typeof placeVoice>) => {
@@ -280,6 +286,49 @@ describe('takes', () => {
     const placed = place({ start: 2.01, end: 10 }, [], unedited())
     expect(placed.map((p) => p.id)).toEqual(['p0', 'p1', 'p2'])
     expect(placed[1].outStart).toBeCloseTo(3, 9)
+  })
+
+  it('starts a playing take piece on the in point\'s frame at the in point when the frame has no hold', () => {
+    const placed = place({ start: 2.01, end: 10 }, [], [piece('p', 2, 1, false, 0.5)])
+    expect(placed).toHaveLength(1)
+    expect(placed[0].outStart).toBe(0)
+    expect(placed[0].offset).toBeCloseTo(0.51, 9)
+    expect(placed[0].duration).toBeCloseTo(0.99, 9)
+  })
+
+  describe('seams off the frame start', () => {
+    const T = (k: number) => timeForFrame(k, 30)
+    // play from frame 30 to a stop on frame 60, hold 1 s, play to a stop on frame 90, hold 1 s.
+    const stepped = () => [
+      piece('a', T(30), T(60) - T(30), false, 0),
+      piece('b', T(60), 1, true, T(60) - T(30), 1),
+      piece('c', T(60), T(90) - T(60), false, T(60) - T(30) + 1),
+      piece('d', T(90), 1, true, T(90) - T(30) + 1, 1),
+    ]
+    const drawn = [{ startTime: frameStart(60, 30), freezeDuration: 0.5, toolType: 'freeze' }]
+
+    it('keeps a take with a drawn-on pause as one run and one duck window', async () => {
+      const placed = place({ start: 0, end: 10 }, drawn, stepped())
+      expect(placed.map((p) => p.id)).toEqual(['a', 'b', 'c', 'd'])
+      const { mix } = await mixOf(placed)
+      expect(mix?.tracks).toHaveLength(1)
+      expect(mix?.tracks[0]).toMatchObject({ recording: 0, offset: 0, outStart: T(30), exact: true })
+      expect(mix?.tracks[0].duration).toBeCloseTo(4, 9)
+      expect(mix?.duckWindows).toHaveLength(1)
+    })
+
+    it('keeps it one run with a speed region elsewhere in the clip', async () => {
+      const { mix } = await mixOf(place({ start: 0, end: 10 }, drawn, stepped(), [{ start: 7, end: 9, speed: 0.5 }]))
+      expect(mix?.tracks).toHaveLength(1)
+      expect(mix?.tracks[0].duration).toBeCloseTo(4, 9)
+    })
+
+    it('splits where the output misses by more than half a frame', async () => {
+      const placement = (id: string, offset: number, outStart: number) => ({ id, key: 'T', offset, take: true, outStart, duration: 1, duck: true, fps: 30 })
+      expect((await mixOf([placement('a', 0, 0), placement('b', 1, 1 + 0.4 / 30)])).mix?.tracks).toHaveLength(1)
+      expect((await mixOf([placement('a', 0, 0), placement('b', 1, 1 + 0.6 / 30)])).mix?.tracks).toHaveLength(2)
+      expect((await mixOf([placement('a', 0, 0), placement('b', 1, 1 - 0.6 / 30)])).mix?.tracks).toHaveLength(2)
+    })
   })
 
   it('places a 0.03 s take piece but still drops a 0.03 s release 1 clip', () => {

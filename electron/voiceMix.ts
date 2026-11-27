@@ -7,6 +7,8 @@ export const MAX_VOICE_RECORDINGS = 40
 export const MAX_VOICE_TRACKS = 400
 export const MAX_VOICE_DUCK_WINDOWS = 400
 export const MAX_VOICE_BYTES = 64 * 1024 * 1024
+/** Upper bound on a track's offset, outStart and duration, keeping sample numbers plain integers. */
+export const MAX_VOICE_SECONDS = 86400
 /** Seconds the duck takes to ramp down (and back up) inside each window's edges. */
 export const DUCK_RAMP_SECONDS = 0.15
 // Same rate as AUDIO_SAMPLE_RATE in clipExport.ts, so every amix input matches.
@@ -85,6 +87,10 @@ function isNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
+function isSeconds(value: unknown): value is number {
+  return isNonNegative(value) && value <= MAX_VOICE_SECONDS
+}
+
 export function validateVoiceMix(voice: unknown): string | null {
   if (!voice || typeof voice !== 'object') return 'Invalid voice mix'
   const { recordings, tracks, duckWindows, duckGain } = voice as Record<string, unknown>
@@ -108,7 +114,7 @@ export function validateVoiceMix(voice: unknown): string | null {
       return 'Invalid voice track recording'
     }
     if (typeof exact !== 'boolean') return 'Invalid voice track'
-    if (!isNonNegative(offset) || !isNonNegative(outStart) || !isNonNegative(duration) || duration === 0) return 'Invalid voice track timing'
+    if (!isSeconds(offset) || !isSeconds(outStart) || !isSeconds(duration) || duration === 0) return 'Invalid voice track timing'
   }
   if (!Array.isArray(duckWindows) || duckWindows.length > MAX_VOICE_DUCK_WINDOWS) return 'Invalid voice duck windows'
   for (const w of duckWindows) {
