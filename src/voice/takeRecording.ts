@@ -10,6 +10,9 @@ import { MAX_TAKE_SECONDS, newVoiceClipId } from '@/utils/voiceClips'
 import { canStartRecording, frozenStartTime, inAutoHold, openMicrophone, setTakeRunningProbe, voiceRecordingRunning } from './voiceRecording'
 import { decodeTakeAudio, startTakeRecorder, type TakeRecorder } from './takeAudio'
 import { buildTakePieces, playOutSeconds, type TakeStop } from './takePieces'
+import { effectiveHolds, type EffectiveHold } from './voicePlayback'
+import type { Annotation } from '@/stores/drawingStore'
+import type { VoiceClip } from '@/types/voice'
 
 export type TakeEndReason = 'user' | 'seek' | 'reverse' | 'speed' | 'video-end' | 'limit' | 'microphone'
 
@@ -63,6 +66,20 @@ export function exportBlockedByTake(): boolean {
   return true
 }
 
+/** The holds the player fires: during a take, the annotations' alone, as the take's pieces and the export after the save count them. */
+export function playerHolds(annotations: Annotation[], clips: VoiceClip[], fps: number): EffectiveHold[] {
+  return effectiveHolds(annotations, takeRunning() ? [] : clips, fps)
+}
+
+/** Discards a running take because a new video or project is loading; toasts once. */
+export function discardTake(): void {
+  if (!takeRunning()) return
+  cancelTake()
+  toast('info', DISCARDED)
+}
+
+const DISCARDED = 'Take discarded: a new video or project was loaded'
+
 function attach(take: ActiveTake): () => void {
   const { video, recorder } = take
   const now = () => recorder.now()
@@ -113,7 +130,7 @@ function attach(take: ActiveTake): () => void {
 
   const unsubscribe = useVideoStore.subscribe((state, previous) => {
     if (state.videoElement !== previous.videoElement) {
-      cancelTake()
+      discardTake()
       return
     }
     if (state.reverseRate > 0 && previous.reverseRate === 0) return end('reverse')
@@ -153,9 +170,11 @@ async function beginTake(): Promise<void> {
   const mine = ++session
   phase = 'starting'
   let recorder: TakeRecorder | null = null
+  let endedEarly = false
   const opened = await openMicrophone(() =>
     recorderFactory(() => {
-      if (recorder && active?.recorder === recorder) void endTake('microphone')
+      if (!recorder) endedEarly = true
+      else if (active?.recorder === recorder) void endTake('microphone')
     }),
   )
   if (mine !== session) {
@@ -195,6 +214,8 @@ async function beginTake(): Promise<void> {
   active = take
   phase = 'running'
   useTakeRecording.setState({ take: { startedAt: Date.now() } })
+  // The microphone stopped before the take had its recorder.
+  if (endedEarly) void endTake('microphone')
 }
 
 export async function toggleTake(): Promise<void> {
@@ -228,28 +249,37 @@ export async function endTake(reason: TakeEndReason = 'user'): Promise<void> {
   if (mine !== session) return
   try {
     // A new video or project was loaded while the audio was being collected.
-    if (generation !== voiceGeneration() || useVideoStore.getState().videoElement !== take.video) return
+    if (generation !== voiceGeneration() || useVideoStore.getState().videoElement !== take.video) {
+      toast('info', DISCARDED)
+      return
+    }
     if (!result) {
       toast('error', 'The recording was lost: nothing saved')
       return
     }
     const { fps, duration } = useVideoStore.getState()
     const annotations = useDrawingStore.getState().annotations as never
-    const speedSteps = exportSpeedSteps(useSpeedStore.getState().regions, { duration, fps })
     const takeId = newVoiceClipId()
-    const pieces = buildTakePieces(
-      { startedPlayingAt: take.startedPlayingAt, stops: take.stops, endedAt },
-      (from, to) => playOutSeconds(from, to, annotations, fps, speedSteps),
-      fps,
-      { takeId, mime: result.mime, newId: newVoiceClipId },
-    )
-    if (pieces.length === 0) {
-      if (reason === 'microphone') toast('error', 'The microphone stopped: nothing recorded')
-      else toast('info', 'Take too short: nothing recorded')
+    const { blob, mime } = result
+    try {
+      const speedSteps = exportSpeedSteps(useSpeedStore.getState().regions, { duration, fps })
+      const pieces = buildTakePieces(
+        { startedPlayingAt: take.startedPlayingAt, stops: take.stops, endedAt },
+        (from, to) => playOutSeconds(from, to, annotations, fps, speedSteps),
+        fps,
+        { takeId, mime, newId: newVoiceClipId },
+      )
+      if (pieces.length === 0) {
+        if (reason === 'microphone') toast('error', 'The microphone stopped: nothing recorded')
+        else toast('info', 'Take too short: nothing recorded')
+        return
+      }
+      useVoiceStore.getState().addTake(pieces, blob)
+    } catch {
+      toast('error', 'The take could not be saved')
       return
     }
-    void decodeTakeAudio(takeId, result.blob)
-    useVoiceStore.getState().addTake(pieces, result.blob)
+    void decodeTakeAudio(takeId, blob)
     if (reason === 'microphone') toast('error', 'The microphone stopped: the take was saved up to there')
     else if (reason !== 'user') toast('info', END_MESSAGES[reason])
   } finally {

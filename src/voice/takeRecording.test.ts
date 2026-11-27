@@ -19,6 +19,8 @@ import {
   useTakeRecording,
   setTakeRecorderFactory,
   exportBlockedByTake,
+  playerHolds,
+  discardTake,
 } from './takeRecording'
 
 vi.mock('@/components/ui/Toast', () => ({ toast: vi.fn() }))
@@ -486,6 +488,56 @@ describe('take recording: nothing saved', () => {
     await toggleTake()
     expect(toast).toHaveBeenCalledWith('info', 'Take too short: nothing recorded')
     expect(addTake).not.toHaveBeenCalled()
+    expect(takeRunning()).toBe(false)
+  })
+})
+
+describe('take recording: review fixes', () => {
+  it('during a take the player holds on annotation freezes only, not on older frozen voice', async () => {
+    const clip = { id: 'v', startTime: 2, duration: 1.5, frozen: true, mime: 'audio/webm' } as VoiceClip
+    setup(new FakeVideo(false, 1))
+    expect(playerHolds([], [clip], FPS)).toHaveLength(1)
+    await toggleTake()
+    expect(playerHolds([], [clip], FPS)).toEqual([])
+  })
+
+  it('a video replaced while the take runs discards it with one toast', async () => {
+    setup(new FakeVideo(false, 1))
+    await toggleTake()
+    clock = 2
+    useVideoStore.setState({ videoElement: new FakeVideo(true, 0) as unknown as HTMLVideoElement })
+    discardTake()
+    await settle()
+    expect(takeRunning()).toBe(false)
+    expect(addTake).not.toHaveBeenCalled()
+    expect(recorders[0].cancel).toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith('info', 'Take discarded: a new video or project was loaded')
+  })
+
+  it('a microphone that ends before the take has its recorder ends the take', async () => {
+    setup(new FakeVideo(false, 1))
+    const recorder = { now: () => clock, stop: vi.fn(async () => stopResult), cancel: vi.fn() }
+    setTakeRecorderFactory(async (onEnded) => {
+      onEnded()
+      return recorder as unknown as TakeRecorder
+    })
+    await toggleTake()
+    await settle()
+    expect(recorder.stop).toHaveBeenCalled()
+    expect(takeRunning()).toBe(false)
+    expect(toast).toHaveBeenCalledWith('error', 'The microphone stopped: nothing recorded')
+  })
+
+  it('a save that throws says so and leaves no take running', async () => {
+    setup(new FakeVideo(false, 1))
+    addTake.mockImplementationOnce(() => {
+      throw new Error('boom')
+    })
+    await toggleTake()
+    clock = 2
+    await expect(toggleTake()).resolves.toBeUndefined()
+    expect(toast).toHaveBeenCalledWith('error', 'The take could not be saved')
     expect(takeRunning()).toBe(false)
   })
 })

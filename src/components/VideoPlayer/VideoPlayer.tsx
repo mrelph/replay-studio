@@ -9,9 +9,9 @@ import { previewHoldFor } from '@/utils/holdPreview'
 import { useSpeedPlayback } from '@/hooks/useSpeedPlayback'
 import { useVoiceStore } from '@/stores/voiceStore'
 import { DUCK_GAIN } from '@/utils/voiceClips'
-import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, effectiveHolds, hasVoiceAhead, holdIdAt, playVoice, stopVoice, voiceFrameEnd, voiceOnFrame, type EffectiveHold } from '@/voice/voicePlayback'
+import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, hasVoiceAhead, holdIdAt, playVoice, stopVoice, voiceFrameEnd, voiceOnFrame, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
-import { takeRunning } from '@/voice/takeRecording'
+import { playerHolds, takeRunning } from '@/voice/takeRecording'
 
 interface VideoPlayerProps {
   src: string
@@ -121,7 +121,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
       if (!forwardPlayback()) return false
       const { clips } = useVoiceStore.getState()
       const { fps } = useVideoStore.getState()
-      const holds = effectiveHolds(useDrawingStore.getState().annotations, clips, fps)
+      const holds = playerHolds(useDrawingStore.getState().annotations, clips, fps)
       startVoicesThrough(clips, voiceFrameEnd(holds, triggeredFreezesRef.current, voiceCursorRef.current, video.currentTime))
       return hasVoiceAhead(clips, voiceCursorRef.current)
     })
@@ -190,7 +190,7 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
         const { clips } = useVoiceStore.getState()
         const { reverseRate, shuttleBaseRate, fps } = useVideoStore.getState()
         let fired: EffectiveHold | null = null
-        for (const hold of effectiveHolds(useDrawingStore.getState().annotations, clips, fps)) {
+        for (const hold of playerHolds(useDrawingStore.getState().annotations, clips, fps)) {
           if (triggeredFreezesRef.current.has(hold.id)) continue
 
           // Trigger if we crossed the hold's time between the last update and now
