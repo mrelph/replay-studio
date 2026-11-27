@@ -3,6 +3,7 @@ import { useDrawingStore, registerUndoExtra } from './drawingStore'
 import { useVideoStore } from './videoStore'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 import { frozenVoiceAt, takeRange, voiceAudioKey } from '@/utils/voiceClips'
+import { frameIndexAt } from '@/utils/frames'
 import { setVoiceAudio } from '@/voice/voiceAudio'
 
 const DUCK_KEY = 'replay-studio-voice-duck'
@@ -71,7 +72,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
       if (pieces.length === 0) return
       const state = get()
       const { start, end } = takeRange(pieces)
-      const overlaps = (c: VoiceClip) => (c.frozen ? c.startTime >= start && c.startTime <= end : c.startTime <= end && c.startTime + c.duration >= start)
+      const { fps } = useVideoStore.getState()
+      const frozenFrames = new Set(pieces.filter((p) => p.frozen).map((p) => frameIndexAt(p.startTime, fps)))
+      const overlaps = (c: VoiceClip) =>
+        c.frozen
+          ? (c.startTime >= start && c.startTime <= end) || frozenFrames.has(frameIndexAt(c.startTime, fps))
+          : c.startTime <= end && c.startTime + c.duration >= start
       const dropped = state.clips.filter(overlaps)
       useDrawingStore.getState().saveState()
       setVoiceAudio(voiceAudioKey(pieces[0]), audio)

@@ -164,6 +164,46 @@ describe('voice store takes', () => {
     expect(useVoiceStore.getState().clips).toEqual(before)
   })
 
+  it('addTake replaces an older frozen clip on the same frame as a frozen piece', () => {
+    const store = useVoiceStore.getState()
+    store.replaceAll([clip('atEnd', 9.02), clip('atStart', 4.005)])
+    store.addTake(threePieces(), blob('t'))
+    expect(ids()).toEqual(['p1', 'p2', 'p3'])
+    store.replaceAll([clip('atStart', 4.005, true)])
+    store.addTake([piece('q1', 4.02, 3, true, 0, 1), piece('q2', 4.02, 2, false, 1)], blob('u'))
+    expect(ids()).toEqual(['q1', 'q2'])
+  })
+
+  it('addTake removes clips touching the range ends exactly', () => {
+    const store = useVoiceStore.getState()
+    store.replaceAll([
+      { id: 'endsAtStart', startTime: 2, duration: 2, frozen: false, mime: 'audio/webm' },
+      { id: 'startsAtEnd', startTime: 9, duration: 2, frozen: false, mime: 'audio/webm' },
+      clip('frozenAtEnd', 9),
+    ])
+    store.addTake(threePieces(), blob('t'))
+    expect(ids()).toEqual(['p1', 'p2', 'p3'])
+  })
+
+  it('addTake clears the selection when it removes the selected clip', () => {
+    const store = useVoiceStore.getState()
+    store.replaceAll([clip('mid', 6, false)])
+    store.select('mid')
+    store.addTake(threePieces(), blob('t'))
+    expect(useVoiceStore.getState().selectedId).toBeNull()
+    store.select('p1')
+    store.addTake([piece('z1', 15, 1, false)], blob('z'))
+    expect(useVoiceStore.getState().selectedId).toBe('p1')
+  })
+
+  it('redo re-applies an undone take', () => {
+    useVoiceStore.getState().addTake(threePieces(), blob('take'))
+    undo()
+    expect(ids()).toEqual([])
+    redo()
+    expect(ids()).toEqual(['p1', 'p2', 'p3'])
+  })
+
   it('addTake stores the blob once under the take id', () => {
     useVoiceStore.getState().addTake(threePieces(), blob('take'))
     expect(getVoiceAudio('take-1')).toBeDefined()
@@ -171,8 +211,10 @@ describe('voice store takes', () => {
   })
 
   it('keeps pieces that share a start time in the order given', () => {
-    useVoiceStore.getState().addTake(threePieces(), blob('take'))
-    expect(ids()).toEqual(['p1', 'p2', 'p3'])
+    useVoiceStore.getState().replaceAll([{ id: 'kept', startTime: 20, duration: 1, frozen: false, mime: 'audio/webm' }])
+    const pieces = [piece('b', 12, 1, false, 5), piece('a', 12, 1, true, 4, 1), piece('c', 12, 1, false, 6)]
+    useVoiceStore.getState().addTake(pieces, blob('take'))
+    expect(ids()).toEqual(['b', 'a', 'c', 'kept'])
   })
 
   it('removing one piece leaves the others and the recording', () => {
