@@ -1,3 +1,5 @@
+import { useCameraStore } from '@/stores/cameraStore'
+import { cameraAt } from '@/utils/camera'
 import { useRef, useEffect, useState, useCallback } from 'react'
 import { useVideoStore } from '@/stores/videoStore'
 import { useDrawingStore } from '@/stores/drawingStore'
@@ -14,11 +16,14 @@ import type { VoiceClip } from '@/types/voice'
 import { playerHolds, takeLogging, takeResumeSkips, takeRunning } from '@/voice/takeRecording'
 
 interface VideoPlayerProps {
+  children?: React.ReactNode
   src: string
   onVideoRef?: (video: HTMLVideoElement | null) => void
 }
 
-export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
+export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerProps) {
+  const cameraRef = useRef<HTMLDivElement>(null)
+  const keys = useCameraStore(s => s.keys)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [videoError, setVideoError] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -87,6 +92,10 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
     if (!video) return
 
     const handleLoadedMetadata = () => {
+      // Keep the element's actual bounds equal to the picture for Fabric.
+      // cqh refers to the available area above the transport controls.
+      const stage = cameraRef.current?.parentElement
+      if (stage && video.videoHeight) stage.style.width = `min(100%, ${100 * video.videoWidth / video.videoHeight}cqh)`
       setDuration(video.duration)
     }
 
@@ -436,31 +445,60 @@ export default function VideoPlayer({ src, onVideoRef }: VideoPlayerProps) {
 
   useSpeedPlayback(videoElement)
 
+  useEffect(() => {
+    const video = videoRef.current
+    const surface = cameraRef.current
+    if (!video || !surface || !keys.length) return
+    let request = 0
+    const paint = (time: number) => {
+      const { x, y, zoom } = cameraAt(keys, time)
+      surface.style.transform = `translate(${(0.5 - x * zoom) * 100}%, ${(0.5 - y * zoom) * 100}%) scale(${zoom})`
+    }
+    const tick: VideoFrameRequestCallback = (_, metadata) => {
+      paint(metadata.mediaTime)
+      request = video.requestVideoFrameCallback(tick)
+    }
+    const repaint = () => paint(video.currentTime)
+    repaint()
+    request = video.requestVideoFrameCallback(tick)
+    video.addEventListener('seeked', repaint)
+    return () => {
+      video.cancelVideoFrameCallback(request)
+      video.removeEventListener('seeked', repaint)
+      surface.style.transform = ''
+    }
+  }, [keys])
+
   return (
     <div ref={containerRef} className="flex flex-col h-full w-full overflow-hidden">
-      <div className="flex-1 min-h-0 relative flex items-center justify-center bg-black overflow-hidden">
+      <div className="flex-1 min-h-0 relative flex items-center justify-center bg-black overflow-hidden [container-type:size]">
         {videoError && (
           <div className="absolute top-4 left-4 right-4 bg-error/90 text-white p-3 rounded-lg z-10">
             <p className="font-bold">Error loading video</p>
             <p className="text-sm">{videoError}</p>
           </div>
         )}
-        <video
-          ref={videoRef}
-          // CORS mode keeps canvases that draw this video readable (audience
-          // stream, magnifier, trackers). local-video:// is a standard scheme
-          // that answers with access-control-allow-origin: *.
-          crossOrigin="anonymous"
-          src={src}
-          className="max-h-full max-w-full object-contain"
-          onClick={() => {
-            const video = videoRef.current
-            if (video) {
-              if (isPlaying) video.pause()
-              else useVideoStore.getState().play()
-            }
-          }}
-        />
+        <div data-camera-stage className="relative overflow-hidden min-w-0">
+          <div ref={cameraRef} className="relative origin-top-left">
+            <video
+              ref={videoRef}
+              // CORS mode keeps canvases that draw this video readable (audience
+              // stream, magnifier, trackers). local-video:// is a standard scheme
+              // that answers with access-control-allow-origin: *.
+              crossOrigin="anonymous"
+              src={src}
+              className="block w-full h-auto"
+              onClick={() => {
+                const video = videoRef.current
+                if (video) {
+                  if (isPlaying) video.pause()
+                  else useVideoStore.getState().play()
+                }
+              }}
+            />
+            {children}
+          </div>
+        </div>
       </div>
       <div className="shrink-0 relative z-50">
         <VideoControls />

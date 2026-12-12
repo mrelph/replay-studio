@@ -1,3 +1,4 @@
+import { useCameraStore } from '@/stores/cameraStore'
 import { fabric } from '@/lib/fabric'
 import type { Annotation } from '@/stores/drawingStore'
 import { deserializeFabricObject, serializeFabricObject } from '@/utils/projectSerializer'
@@ -145,7 +146,9 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
 
   if (signal.aborted) return { success: false, error: 'Cancelled' }
 
+  const camera = useCameraStore.getState().keys
   const startResult = await window.electronAPI.clipEncodeStart({
+    ...(camera.length ? { camera } : {}),
     outputPath,
     sourcePath,
     width: probe.width,

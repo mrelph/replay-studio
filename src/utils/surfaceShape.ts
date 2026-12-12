@@ -16,12 +16,12 @@ export function recolorKeepingAlpha(fill: string, color: string): string {
   return alpha < 1 ? withAlpha(color, alpha) : color
 }
 
-export function buildSurfaceShape(fill: fabric.Object, outline: fabric.Object): fabric.Group {
-  return new fabric.Group([fill, outline])
+export function buildSurfaceShape(fill: fabric.Object, outline: fabric.Object, ...details: fabric.Object[]): fabric.Group {
+  return new fabric.Group([fill, outline, ...details])
 }
 
 export function surfaceParts(object: fabric.Object): { fill: fabric.Object; outline: fabric.Object } | null {
   if (!(object instanceof fabric.Group)) return null
   const items = object.getObjects()
-  return items.length === 2 ? { fill: items[0], outline: items[1] } : null
+  return items.length >= 2 ? { fill: items[0], outline: items[1] } : null
 }

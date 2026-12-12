@@ -1,11 +1,12 @@
 import { fabric } from '@/lib/fabric'
-import { SURFACE_TOOL_TYPES, surfaceParts } from './surfaceShape'
+import { SURFACE_TOOL_TYPES, recolorKeepingAlpha, surfaceParts } from './surfaceShape'
 import { calloutParts } from './calloutGeometry'
+import { badgeParts } from './badgeGeometry'
 
 export type AnnotationStyle = 'outline' | 'glow' | 'clean'
 
 export const STYLED_TOOL_TYPES: ReadonlySet<string> = new Set([
-  'pen', 'path', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'ring', 'zone', 'callout',
+  'pen', 'path', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'pass', 'ring', 'zone', 'badge', 'callout',
 ])
 
 export function arrowHeadSize(strokeWidth: number): { length: number; width: number } {
@@ -22,7 +23,7 @@ export function shadowForStyle(style: AnnotationStyle, color: string, glowBlur?:
   return undefined
 }
 
-const GLOW_BLUR: Record<string, number> = { arrow: 15, 'arc-arrow': 15, rectangle: 12, circle: 12, ring: 12, zone: 12, callout: 10 }
+const GLOW_BLUR: Record<string, number> = { arrow: 15, 'arc-arrow': 15, pass: 12, badge: 10, rectangle: 12, circle: 12, ring: 12, zone: 12, callout: 10 }
 
 function styleOne(object: fabric.Object, toolType: string, style: AnnotationStyle): void {
   const own = toolType === 'text' ? object.fill : object.stroke
@@ -35,7 +36,10 @@ export function restyleObject(object: fabric.Object, toolType: string, style: An
   if (!STYLED_TOOL_TYPES.has(toolType)) return
   const surface = SURFACE_TOOL_TYPES.has(toolType) ? surfaceParts(object) : null
   const callout = toolType === 'callout' ? calloutParts(object) : null
-  if (callout) {
+  const badge = toolType === 'badge' ? badgeParts(object) : null
+  if (badge) {
+    styleOne(badge.plate, toolType, style)
+  } else if (callout) {
     // The label stands on its plate; a shadow would blur the text.
     styleOne(callout.dot, toolType, style)
     styleOne(callout.leader, toolType, style)
@@ -51,4 +55,23 @@ export function restyleObject(object: fabric.Object, toolType: string, style: An
     styleOne(object, toolType, style)
   }
   object.dirty = true
+}
+
+/** Recolors a surface or badge's primary ink while keeping its contrast layers and secondary trim. */
+export function recolorBroadcastGraphic(object: fabric.Object, toolType: string, color: string): boolean {
+  const surface = SURFACE_TOOL_TYPES.has(toolType) ? surfaceParts(object) : null
+  const badge = toolType === 'badge' ? badgeParts(object) : null
+  const outline = surface?.outline ?? badge?.plate
+  if (!outline) return false
+  const oldStroke = outline.stroke
+  const shadow = outline.shadow
+  if (shadow && typeof shadow !== 'string' && shadow.color === oldStroke) shadow.color = color
+  outline.set('stroke', color)
+  outline.dirty = true
+  if (surface && typeof surface.fill.fill === 'string') {
+    surface.fill.set('fill', recolorKeepingAlpha(surface.fill.fill, color))
+    surface.fill.dirty = true
+  }
+  object.dirty = true
+  return true
 }

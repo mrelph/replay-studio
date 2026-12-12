@@ -69,6 +69,59 @@
   --chrome-text-tertiary: #6b6f80;
 }
 
+/* Studio themes inherit the dark status colours, shadows and geometry. */
+[data-theme="arctic"],
+[data-theme="arctic"] .chrome-reset {
+  --studio-base: #081520;
+  --studio-panel: #0b1e2c;
+  --studio-well: #061019;
+  --studio-edge: #233b4d;
+  --studio-muted: #97afbf;
+  --studio-accent: #3df3a6;
+  --studio-hover: #75f9c1;
+}
+
+[data-theme="storm"],
+[data-theme="storm"] .chrome-reset {
+  --studio-base: #141619;
+  --studio-panel: #1b1d21;
+  --studio-well: #101114;
+  --studio-edge: #35393e;
+  --studio-muted: #a4b1b0;
+  --studio-accent: #ff702b;
+  --studio-hover: #ff935d;
+}
+
+:is([data-theme="arctic"], [data-theme="storm"]),
+:is([data-theme="arctic"], [data-theme="storm"]) .chrome-reset {
+  color-scheme: dark;
+  --chrome-bg-base: var(--studio-base);
+  --chrome-bg: var(--studio-panel);
+  --chrome-bg-raised: var(--studio-well);
+  --chrome-border: var(--studio-edge);
+  --chrome-border-strong: var(--studio-muted);
+  --chrome-text: #eef2f6;
+  --chrome-text-secondary: #cad6de;
+  --chrome-text-tertiary: var(--studio-muted);
+  --color-bg-base: var(--studio-base);
+  --color-bg-elevated: var(--studio-panel);
+  --color-bg-sunken: var(--studio-well);
+  --color-border-subtle: var(--studio-edge);
+  --color-border-default: var(--studio-edge);
+  --color-border-strong: var(--studio-muted);
+  --color-text-primary: var(--chrome-text);
+  --color-text-secondary: var(--chrome-text-secondary);
+  --color-text-tertiary: var(--studio-muted);
+  --color-text-disabled: var(--studio-muted);
+  --color-accent: var(--studio-accent);
+  --color-accent-hover: var(--studio-hover);
+  --color-accent-subtle: color-mix(in srgb, var(--studio-accent) 14%, transparent);
+  --color-accent-text: #061019;
+  --color-scrollbar-track: var(--studio-panel);
+  --color-scrollbar-thumb: var(--studio-edge);
+  --color-scrollbar-thumb-hover: var(--studio-muted);
+}
+
 /* Light theme */
 [data-theme="light"],
 [data-theme="light"] .chrome-reset {

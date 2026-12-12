@@ -1,4 +1,5 @@
 import { useToolStore } from '@/stores/toolStore'
+import { graphicsPreset } from '@/utils/graphicsPresets'
 import type { ToolContext } from './types'
 
 /**
@@ -14,5 +15,11 @@ export function liveToolContext(canvas: fabric.Canvas, commit: ToolContext['comm
     get strokeWidth() { return useToolStore.getState().strokeWidth },
     get style() { return useToolStore.getState().annotationStyle },
     get textFormat() { return useToolStore.getState().textFormat },
+    get graphics() {
+      const { graphicsPresetId, teamColors } = useToolStore.getState()
+      return graphicsPreset(graphicsPresetId, teamColors)
+    },
+    get lineDash() { return useToolStore.getState().lineDash },
+    get badgeNumber() { return useToolStore.getState().badgeNumber },
   }
 }

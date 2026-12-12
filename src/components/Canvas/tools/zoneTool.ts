@@ -1,5 +1,6 @@
 import { fabric } from '@/lib/fabric'
 import { restyleObject, type AnnotationStyle } from '@/utils/annotationStyle'
+import type { GraphicsPreset } from '@/utils/graphicsPresets'
 import { buildSurfaceShape, withAlpha } from '@/utils/surfaceShape'
 import { ZONE_FILL_ALPHA, ZONE_MIN_CORNERS, zoneClick, zoneKey, zonePathData } from '@/utils/zoneGeometry'
 import type { CanvasTool, ToolContext, ToolPoint } from './types'
@@ -9,6 +10,7 @@ export interface ZoneOptions {
   color: string
   strokeWidth: number
   style: AnnotationStyle
+  graphics?: GraphicsPreset
 }
 
 /** A path centred on its corners' bounding box, so a stroked and an unstroked copy land on the same spot. */
@@ -24,12 +26,32 @@ function cornerPath(d: string, points: ToolPoint[], options: fabric.IPathOptions
   })
 }
 
-/** A zone: translucent fill path under an outline path, both closed through the corners. */
-export function buildZone({ points, color, strokeWidth, style }: ZoneOptions): fabric.Group {
+/** Short, aligned marks accent each vertex without extending outside the zone. */
+function zoneCorners(points: ToolPoint[], length: number): string {
+  const towards = (point: ToolPoint, neighbor: ToolPoint) => {
+    const distance = Math.hypot(neighbor.x - point.x, neighbor.y - point.y)
+    const fraction = distance > 0 ? Math.min(0.28, length / distance) : 0
+    return { x: point.x + (neighbor.x - point.x) * fraction, y: point.y + (neighbor.y - point.y) * fraction }
+  }
+  return points.map((point, index) => {
+    const previous = towards(point, points[(index - 1 + points.length) % points.length])
+    const next = towards(point, points[(index + 1) % points.length])
+    return `M ${previous.x} ${previous.y} L ${point.x} ${point.y} L ${next.x} ${next.y}`
+  }).join(' ')
+}
+
+export function buildZone({ points, color, strokeWidth, style, graphics }: ZoneOptions): fabric.Group {
   const d = zonePathData(points)
-  const fill = cornerPath(d, points, { fill: withAlpha(color, ZONE_FILL_ALPHA), strokeWidth: 0 })
+  const fill = cornerPath(d, points, { fill: withAlpha(color, graphics?.zoneFill ?? ZONE_FILL_ALPHA), strokeWidth: 0 })
   const outline = cornerPath(d, points, { fill: 'transparent', stroke: color, strokeWidth, strokeLineJoin: 'round' })
-  const zone = buildSurfaceShape(fill, outline)
+  const details = graphics ? [cornerPath(zoneCorners(points, strokeWidth * 3), points, {
+    fill: 'transparent',
+    stroke: withAlpha(graphics.colors[1], 0.9),
+    strokeWidth: Math.max(1, strokeWidth * 0.4),
+    strokeLineCap: 'round',
+    strokeLineJoin: 'round',
+  })] : []
+  const zone = buildSurfaceShape(fill, outline, ...details)
   restyleObject(zone, 'zone', style)
   return zone
 }
@@ -69,9 +91,8 @@ export function createZoneTool(): CanvasTool {
     const { color, strokeWidth } = ctx
     const objects: fabric.Object[] = []
     if (points.length >= ZONE_MIN_CORNERS) {
-      objects.push(cornerPath(zonePathData(points), points, { fill: withAlpha(color, ZONE_FILL_ALPHA), strokeWidth: 0 }))
-    }
-    if (points.length >= 2) {
+      objects.push(buildZone({ points, color, strokeWidth, style: ctx.style, graphics: ctx.graphics }))
+    } else if (points.length >= 2) {
       const open = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
       objects.push(cornerPath(open, points, { fill: '', stroke: color, strokeWidth, strokeLineJoin: 'round', strokeLineCap: 'round' }))
     }
@@ -107,7 +128,7 @@ export function createZoneTool(): CanvasTool {
       reset()
       return
     }
-    const zone = buildZone({ points, color: ctx.color, strokeWidth: ctx.strokeWidth, style: ctx.style })
+    const zone = buildZone({ points, color: ctx.color, strokeWidth: ctx.strokeWidth, style: ctx.style, graphics: ctx.graphics })
     reset()
     ctx.commit(zone, 'zone')
   }
@@ -146,6 +167,9 @@ export function createZoneTool(): CanvasTool {
         else draw(ctx)
       }
       return action !== 'pass'
+    },
+    onColorChange(ctx) {
+      if (points.length > 0) draw(ctx)
     },
     cancel() {
       reset()

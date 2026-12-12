@@ -215,6 +215,33 @@ describe('drawingStore frame sync', () => {
     expect(freezes()[0].freezeDuration).toBeCloseTo(2.4)
   })
 
+  it('reorders the sequence without changing canvas order and restores order and timing through undo', () => {
+    draw(drawing('a', 3, 0.35))
+    draw(drawing('b', 3, 0.4))
+    draw(drawing('elsewhere', 8, 0.4))
+    const order = store().annotations.map((annotation) => annotation.id)
+
+    store().moveSequenceStep('b', -1)
+    expect(store().annotations.map((annotation) => annotation.id)).toEqual(order)
+    expect(byId('b').sequenceOrder).toBe(0)
+    expect(byId('a').revealDelay).toBeCloseTo(0.4)
+    expect(byId('elsewhere').sequenceOrder).toBeUndefined()
+
+    store().updateAnnotation('b', { sequencePause: 1.5 }, { history: true })
+    expect(byId('a').revealDelay).toBeCloseTo(1.9)
+    expect(freezes()[0].freezeDuration).toBeCloseTo(3.3)
+    store().undo()
+    expect(byId('a').revealDelay).toBeCloseTo(0.4)
+    expect(byId('b').sequencePause).toBeUndefined()
+    store().undo()
+    expect(byId('b').revealDelay).toBeCloseTo(0.35)
+    expect(byId('b').sequenceOrder).toBeUndefined()
+    store().redo()
+    store().redo()
+    expect(byId('b').sequencePause).toBe(1.5)
+    expect(byId('a').revealDelay).toBeCloseTo(1.9)
+  })
+
   it('re-sequences both frames when a drawing moves, without creating a freeze', () => {
     draw(drawing('a', 3, 0.35))
     draw(drawing('b', 3, 0.4))

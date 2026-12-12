@@ -1,4 +1,6 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { DEFAULT_TEAM_COLORS, graphicsPreset, type GraphicsPresetId, type TeamColors } from '@/utils/graphicsPresets'
 import type { AnnotationStyle } from '@/utils/annotationStyle'
 import type { StayPreset } from '@/utils/stayPreset'
 import type { LineDash } from '@/utils/lineDash'
@@ -10,6 +12,7 @@ export type ToolType =
   | 'line'
   | 'arrow'
   | 'arc-arrow'
+  | 'pass'
   | 'rectangle'
   | 'circle'
   | 'text'
@@ -19,6 +22,7 @@ export type ToolType =
   | 'laser'
   | 'erase'
   | 'ring'
+  | 'badge'
   | 'zone'
   | 'callout'
 
@@ -32,8 +36,14 @@ interface ToolState {
   annotationStyle: AnnotationStyle
   stayPreset: StayPreset
   lineDash: LineDash
+  graphicsPresetId: GraphicsPresetId
+  teamColors: TeamColors
+  badgeNumber: string
 
   // Actions
+  setGraphicsPreset: (id: GraphicsPresetId) => void
+  setTeamColor: (index: 0 | 1, color: string) => void
+  setBadgeNumber: (number: string) => void
   setCurrentTool: (tool: ToolType) => void
   setStrokeColor: (color: string) => void
   setFillColor: (color: string) => void
@@ -46,17 +56,40 @@ interface ToolState {
   toggleLineDash: () => void
 }
 
-export const useToolStore = create<ToolState>((set) => ({
+export const useToolStore = create<ToolState>()(persist((set) => ({
   currentTool: 'select',
-  strokeColor: '#FF3B30',
+  strokeColor: '#3DF3A6',
   fillColor: 'transparent',
-  strokeWidth: 4,
+  strokeWidth: 6,
   textFormat: DEFAULT_TEXT_FORMAT,
   isDrawing: false,
   annotationStyle: 'outline',
   stayPreset: 1.5,
   lineDash: 'solid',
+  graphicsPresetId: 'broadcast',
+  teamColors: DEFAULT_TEAM_COLORS,
+  badgeNumber: '1',
 
+  setGraphicsPreset: (id) => set((state) => {
+    const preset = graphicsPreset(id, state.teamColors)
+    return { graphicsPresetId: id, strokeColor: preset.colors[0], strokeWidth: preset.width, annotationStyle: preset.style, lineDash: preset.line }
+  }),
+  setTeamColor: (index, color) => {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) return
+    set((state) => {
+      const nextColor = color.toUpperCase()
+      const teamColors: TeamColors = [...state.teamColors]
+      teamColors[index] = nextColor
+      // A primary or accent swatch being used for drawing follows that team color.
+      const strokeColor = state.graphicsPresetId === 'team' && state.strokeColor === state.teamColors[index]
+        ? nextColor
+        : state.strokeColor
+      return { teamColors, strokeColor }
+    })
+  },
+  setBadgeNumber: (badgeNumber) => {
+    if (/^[0-9]{1,3}$/.test(badgeNumber)) set({ badgeNumber })
+  },
   setCurrentTool: (tool) => set({ currentTool: tool }),
   setStrokeColor: (color) => set({ strokeColor: color }),
   setFillColor: (color) => set({ fillColor: color }),
@@ -67,6 +100,9 @@ export const useToolStore = create<ToolState>((set) => ({
   setStayPreset: (preset) => set({ stayPreset: preset }),
   setLineDash: (lineDash) => set({ lineDash }),
   toggleLineDash: () => set((state) => ({ lineDash: state.lineDash === 'dashed' ? 'solid' : 'dashed' })),
+}), {
+  name: 'replay-studio-team-graphics',
+  partialize: (state) => ({ teamColors: state.teamColors }),
 }))
 
 // Broadcast-standard color palette (desaturated, brightness-balanced)

@@ -6,7 +6,9 @@ import { Button, Select } from '@/components/ui'
 import { playVoiceClip, stopVoice } from '@/voice/voicePlayback'
 import { takeRunning } from '@/voice/takeRecording'
 import { voiceHoldSeconds, takeRange } from '@/utils/voiceClips'
+import { timelineRange, type TimelineViewport } from '@/utils/timelineViewport'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
+import VoiceWaveform from './VoiceWaveform'
 
 function formatSeconds(seconds: number): string {
   return `${seconds.toFixed(1)}s`
@@ -45,13 +47,16 @@ function selectVoiceClip(id: string) {
   useVoiceStore.getState().select(id)
 }
 
-function VoiceBar({ clip, duration, selected }: { clip: VoiceClip; duration: number; selected: boolean }) {
+function VoiceBar({ clip, viewport, selected }: { clip: VoiceClip; viewport: TimelineViewport; selected: boolean }) {
+  const range = timelineRange(clip.startTime, clip.startTime + (clip.frozen ? 0 : clip.duration), viewport)
+  if (!range) return null
   const style = clip.frozen
-    ? { left: `${(clip.startTime / duration) * 100}%`, width: 14 }
-    : { left: `${(clip.startTime / duration) * 100}%`, width: `${(clip.duration / duration) * 100}%`, minWidth: 10 }
+    ? { left: `min(${range.left}%, calc(100% - 14px))`, width: 14 }
+    : { left: `${range.left}%`, width: `${range.width}%`, minWidth: 10 }
   return (
     <div
       role="button"
+      data-timeline-item
       tabIndex={0}
       aria-label={voiceTitle(clip)}
       aria-pressed={selected}
@@ -84,7 +89,7 @@ function VoiceBar({ clip, duration, selected }: { clip: VoiceClip; duration: num
   )
 }
 
-export default function VoiceLane({ duration, topClass }: { duration: number; topClass: string }) {
+export default function VoiceLane({ viewport, topClass }: { viewport: TimelineViewport; topClass: string }) {
   const clips = useVoiceStore((s) => s.clips)
   const selectedId = useVoiceStore((s) => s.selectedId)
   if (clips.length === 0) return null
@@ -99,8 +104,10 @@ export default function VoiceLane({ duration, topClass }: { duration: number; to
       }}
     >
       {laneItems(clips).map((item) => {
-        if (item.kind === 'clip') return <VoiceBar key={item.clip.id} clip={item.clip} duration={duration} selected={selectedId === item.clip.id} />
+        if (item.kind === 'clip') return <VoiceBar key={item.clip.id} clip={item.clip} viewport={viewport} selected={selectedId === item.clip.id} />
         const range = takeRange(item.pieces)
+        const visible = timelineRange(range.start, range.end, viewport)
+        if (!visible) return null
         const total = item.pieces.reduce((sum, piece) => sum + voiceHoldSeconds(piece), 0)
         return (
           <div
@@ -112,10 +119,10 @@ export default function VoiceLane({ duration, topClass }: { duration: number; to
             <div
               aria-hidden="true"
               className="absolute top-1/2 h-px bg-accent"
-              style={{ left: `${(range.start / duration) * 100}%`, width: `${((range.end - range.start) / duration) * 100}%` }}
+              style={{ left: `${visible.left}%`, width: `${visible.width}%` }}
             />
             {item.pieces.map((piece) => (
-              <VoiceBar key={piece.id} clip={piece} duration={duration} selected={selectedId === piece.id} />
+              <VoiceBar key={piece.id} clip={piece} viewport={viewport} selected={selectedId === piece.id} />
             ))}
           </div>
         )
@@ -154,6 +161,7 @@ export function VoiceClipDetails({ clip }: { clip: VoiceClip }) {
   return (
     <div className="mt-2 p-3 bg-surface-sunken rounded-lg flex items-center gap-4 flex-wrap">
       <span className="text-xs text-text-tertiary">{voiceTitle(clip)}</span>
+      <VoiceWaveform clip={clip} />
       <div className="flex-1" />
       <Button
         onClick={() => {

@@ -1,16 +1,20 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
   ChevronLeft, ChevronRight, ChevronUp, ChevronDown,
-  Pencil, Trash2, Play, Repeat, Plus, Download, Scissors, Clapperboard,
-  Settings2, StickyNote, Tag, X,
+  Pencil, Trash2, Play, Repeat, Plus, Download, Scissors, Clapperboard, Film,
+  Settings2, Star, StickyNote, Tag, X,
 } from 'lucide-react'
 import { useClipStore } from '@/stores/clipStore'
 import { useClipPrefsStore } from '@/stores/clipPrefsStore'
 import { useVideoStore } from '@/stores/videoStore'
 import { useShortcutKeyLabel } from '@/stores/shortcutsStore'
-import { Button, IconButton, Kbd } from '@/components/ui'
-import { hashTagColorClass } from '@/utils/clipTags'
+import { FAVORITE_TAG, useCoachingStore } from '@/stores/coachingStore'
+import { Button, IconButton, Kbd, toast } from '@/components/ui'
+import { hashTagColorClass, MAX_TAGS_PER_CLIP } from '@/utils/clipTags'
 import type { Clip } from '@/types/clip'
+import { createClipThumbnailLoader } from './clipThumbnails'
+import CoachingPanel, { PlayerPicker } from './CoachingPanel'
+import { playerLabel, type RosterPlayer } from '@/utils/rosterImport'
 
 /** mm:ss.f (tenths of a second), used for clip timecodes and durations. */
 function formatClipTimecode(seconds: number): string {
@@ -35,6 +39,7 @@ function collectAllTags(clips: Clip[]): string[] {
 
 interface TagChipProps {
   tag: string
+  label?: string
   /** Renders as a toggle button (filter/sticky-tag pickers) instead of a static chip. */
   onClick?: () => void
   active?: boolean
@@ -42,22 +47,22 @@ interface TagChipProps {
 }
 
 /** A small, subtly-colored (hashed by tag) chip; either static, removable, or a toggle button. */
-function TagChip({ tag, onClick, active, onRemove }: TagChipProps) {
-  const classes = `inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium leading-none transition-colors ${hashTagColorClass(tag)} ${
+function TagChip({ tag, label = tag, onClick, active, onRemove }: TagChipProps) {
+  const classes = `inline-flex max-w-full items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium leading-none transition-colors ${hashTagColorClass(tag)} ${
     active ? 'ring-1 ring-accent' : ''
   }`
 
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} aria-pressed={!!active} className={classes} title={tag}>
-        {tag}
+      <button type="button" onClick={onClick} aria-pressed={!!active} className={classes} title={label}>
+        <span className="truncate">{label}</span>
       </button>
     )
   }
 
   return (
-    <span className={classes} title={tag}>
-      {tag}
+    <span className={classes} title={label}>
+      <span className="truncate">{label}</span>
       {onRemove && (
         <button
           type="button"
@@ -65,8 +70,8 @@ function TagChip({ tag, onClick, active, onRemove }: TagChipProps) {
             e.stopPropagation()
             onRemove()
           }}
-          aria-label={`Remove tag ${tag}`}
-          className="hover:opacity-70"
+          aria-label={`Remove tag ${label}`}
+          className="shrink-0 hover:opacity-70"
         >
           <X className="w-2.5 h-2.5" />
         </button>
@@ -75,60 +80,49 @@ function TagChip({ tag, onClick, active, onRemove }: TagChipProps) {
   )
 }
 
-/** Compact toggle for the pre/post-roll used by "Mark moment" (X). */
+/** Pre/post-roll used by "Mark moment" (X). */
 function MarkMomentSettings() {
   const preRoll = useClipPrefsStore((s) => s.preRoll)
   const postRoll = useClipPrefsStore((s) => s.postRoll)
   const setPreRoll = useClipPrefsStore((s) => s.setPreRoll)
   const setPostRoll = useClipPrefsStore((s) => s.setPostRoll)
   const shortcutLabel = useShortcutKeyLabel('clip.markMoment')
-  const [open, setOpen] = useState(false)
-
   return (
-    <div className="px-3 py-2 border-b border-border-subtle">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        title="Mark moment settings"
-        className="flex items-center gap-1.5 text-xs text-text-tertiary hover:text-text-secondary w-full"
-      >
-        <Settings2 className="w-3 h-3 flex-shrink-0" />
-        <span>Mark: &minus;{preRoll}s / +{postRoll}s</span>
-        {shortcutLabel && <Kbd className="ml-auto">{shortcutLabel}</Kbd>}
-      </button>
-      {open && (
-        <div className="flex items-center gap-4 mt-2">
-          <label className="flex items-center gap-1.5 text-xs text-text-tertiary">
-            Pre-roll
-            <input
-              type="number"
-              min={0}
-              max={60}
-              step={0.5}
-              value={preRoll}
-              onChange={(e) => setPreRoll(parseFloat(e.target.value) || 0)}
-              aria-label="Pre-roll seconds"
-              className="w-14 px-1.5 py-0.5 bg-surface-sunken text-text-primary text-xs rounded border border-border-subtle focus:outline-none focus:border-accent"
-            />
-            s
-          </label>
-          <label className="flex items-center gap-1.5 text-xs text-text-tertiary">
-            Post-roll
-            <input
-              type="number"
-              min={0}
-              max={60}
-              step={0.5}
-              value={postRoll}
-              onChange={(e) => setPostRoll(parseFloat(e.target.value) || 0)}
-              aria-label="Post-roll seconds"
-              className="w-14 px-1.5 py-0.5 bg-surface-sunken text-text-primary text-xs rounded border border-border-subtle focus:outline-none focus:border-accent"
-            />
-            s
-          </label>
-        </div>
-      )}
+    <div className="px-3 py-2">
+      <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-text-secondary">
+        <span>Mark moment</span>
+        {shortcutLabel && <Kbd>{shortcutLabel}</Kbd>}
+      </div>
+      <div className="flex items-center gap-3">
+        <label className="flex items-center gap-1 text-xs text-text-secondary">
+          Pre-roll
+          <input
+            type="number"
+            min={0}
+            max={60}
+            step={0.5}
+            value={preRoll}
+            onChange={(e) => setPreRoll(parseFloat(e.target.value) || 0)}
+            aria-label="Pre-roll seconds"
+            className="w-12 px-1.5 py-0.5 bg-surface-sunken text-text-primary text-xs rounded border border-border focus:outline-none focus:border-accent"
+          />
+          s
+        </label>
+        <label className="flex items-center gap-1 text-xs text-text-secondary">
+          Post-roll
+          <input
+            type="number"
+            min={0}
+            max={60}
+            step={0.5}
+            value={postRoll}
+            onChange={(e) => setPostRoll(parseFloat(e.target.value) || 0)}
+            aria-label="Post-roll seconds"
+            className="w-12 px-1.5 py-0.5 bg-surface-sunken text-text-primary text-xs rounded border border-border focus:outline-none focus:border-accent"
+          />
+          s
+        </label>
+      </div>
     </div>
   )
 }
@@ -151,10 +145,10 @@ function StickyTagsControl() {
   }
 
   return (
-    <div className="px-3 py-2 border-b border-border-subtle">
+    <div className="px-3 pb-2">
       <div className="flex items-center gap-1.5 mb-1.5">
-        <Tag className="w-3 h-3 text-text-tertiary" />
-        <span className="text-xs text-text-tertiary">Sticky tags</span>
+        <Tag className="w-3 h-3 text-text-secondary" />
+        <span className="text-xs font-medium text-text-secondary">Sticky tags</span>
       </div>
       <div className="flex items-center gap-1 flex-wrap px-1.5 py-1 bg-surface-sunken rounded border border-border-subtle focus-within:ring-1 focus-within:ring-accent">
         {stickyTags.map((tag) => (
@@ -167,41 +161,92 @@ function StickyTagsControl() {
           onKeyDown={handleKeyDown}
           placeholder="Add sticky tag…"
           aria-label="Add sticky tag"
-          className="flex-1 min-w-[5rem] bg-transparent text-xs text-text-primary focus:outline-none placeholder:text-text-disabled"
+          className="flex-1 min-w-[5rem] bg-transparent text-xs text-text-primary focus:outline-none placeholder:text-text-tertiary"
         />
       </div>
-      {stickyTags.length > 0 && (
-        <p className="text-[11px] text-text-disabled mt-1">New clips get: {stickyTags.join(', ')}</p>
-      )}
     </div>
   )
 }
 
 interface FilterBarProps {
   allTags: string[]
+  roster: RosterPlayer[]
+  tagLabels: Map<string, string>
   filterTags: Set<string>
   onToggle: (tag: string) => void
+  onClear: () => void
   filteredCount: number
   totalCount: number
 }
 
 /** Tag chips that filter the clip list below (ANY of the active tags matches). */
-function FilterBar({ allTags, filterTags, onToggle, filteredCount, totalCount }: FilterBarProps) {
-  if (allTags.length === 0) return null
+function FilterBar({ allTags, roster, tagLabels, filterTags, onToggle, onClear, filteredCount, totalCount }: FilterBarProps) {
+  if (allTags.length === 0 && filterTags.size === 0) return null
+  const knownTags = new Set(allTags.map((tag) => tag.toLowerCase()))
+  const rosterWithClips = roster.filter((player) => knownTags.has(player.tag.toLowerCase()))
   return (
-    <div className="px-3 py-2 border-b border-border-subtle">
-      <div className="flex items-center justify-between mb-1.5">
-        <span className="text-xs text-text-tertiary">Filter by tag</span>
+    <details className="group border-b border-border-subtle px-3 py-2">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded text-xs text-text-secondary hover:text-text-primary">
+        <Tag className="h-3 w-3" />
+        <span>{rosterWithClips.length > 0 ? 'Filter by tag or player' : 'Filter by tag'}</span>
         {filterTags.size > 0 && (
-          <span className="text-xs text-text-disabled">{filteredCount} of {totalCount}</span>
+          <span className="text-[11px] text-text-secondary">{filteredCount} of {totalCount}</span>
         )}
+        <ChevronDown className="ml-auto h-3.5 w-3.5 group-open:rotate-180" />
+      </summary>
+      <div className="mt-2 space-y-1.5">
+        <PlayerPicker label="Filter by roster player" roster={rosterWithClips} selected={Array.from(filterTags)} onToggle={onToggle} />
+        <div className="flex flex-wrap gap-1">
+          {allTags.filter((tag) => !tagLabels.has(tag.toLowerCase()) || filterTags.has(tag.toLowerCase())).map((tag) => (
+            <TagChip key={tag} tag={tag} label={tag.toLowerCase() === FAVORITE_TAG.toLowerCase() ? 'Favorites' : tagLabels.get(tag.toLowerCase())} active={filterTags.has(tag.toLowerCase())} onClick={() => onToggle(tag)} />
+          ))}
+          {filterTags.size > 0 && (
+            <button type="button" onClick={onClear} className="rounded-full px-1.5 text-[10px] text-text-secondary hover:text-text-primary">
+              Clear filters
+            </button>
+          )}
+        </div>
       </div>
-      <div className="flex flex-wrap gap-1">
-        {allTags.map((tag) => (
-          <TagChip key={tag} tag={tag} active={filterTags.has(tag.toLowerCase())} onClick={() => onToggle(tag)} />
-        ))}
-      </div>
-    </div>
+    </details>
+  )
+}
+
+type ObserveThumbnail = ReturnType<typeof createClipThumbnailLoader>
+
+function ClipThumbnail({ clip, onSelect, observe }: {
+  clip: Clip
+  onSelect: () => void
+  observe: ObserveThumbnail
+}) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const time = clip.start + (clip.end - clip.start) / 2
+  const [frame, setFrame] = useState<{ time: number; observe: ObserveThumbnail; src: string }>()
+  const src = frame?.time === time && frame.observe === observe ? frame.src : undefined
+
+  useEffect(() => {
+    if (!ref.current) return
+    return observe(ref.current, time, (src) => setFrame(src ? { time, observe, src } : undefined))
+  }, [observe, time])
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={onSelect}
+      className="group/thumbnail relative grid h-[50px] w-[88px] shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-surface-sunken hover:border-accent"
+      title={`Jump to ${clip.name}`}
+      aria-label={`Jump to start of ${clip.name}`}
+    >
+      {src ? (
+        <img alt="" src={src} className="absolute inset-0 h-full w-full object-cover transition-opacity group-hover/thumbnail:opacity-60" />
+      ) : (
+        <Film aria-hidden="true" className="h-4 w-4 text-text-tertiary group-hover/thumbnail:opacity-0" />
+      )}
+      <Play aria-hidden="true" className="absolute h-4 w-4 fill-current text-accent opacity-0 group-hover/thumbnail:opacity-100 group-focus-visible/thumbnail:opacity-100" />
+      <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 font-mono text-[10px] font-medium leading-[15px] text-white">
+        {formatClipTimecode(clip.end - clip.start)}
+      </span>
+    </button>
   )
 }
 
@@ -209,7 +254,10 @@ interface ClipRowProps {
   clip: Clip
   index: number
   isSelected: boolean
+  observeThumbnail: ObserveThumbnail
   allTags: string[]
+  roster: RosterPlayer[]
+  tagLabels: Map<string, string>
   onSelect: () => void
   onRename: (name: string) => void
   onSetLoop: () => void
@@ -227,7 +275,10 @@ function ClipRow({
   clip,
   index,
   isSelected,
+  observeThumbnail,
   allTags,
+  roster,
+  tagLabels,
   onSelect,
   onRename,
   onSetLoop,
@@ -267,7 +318,10 @@ function ClipRow({
     setIsEditing(false)
   }
 
-  const duration = clip.end - clip.start
+  const startRename = () => {
+    setEditName(clip.name)
+    setIsEditing(true)
+  }
 
   const tagSuggestions = useMemo(() => {
     const query = tagDraft.trim().toLowerCase()
@@ -294,131 +348,140 @@ function ClipRow({
   }
 
   const notesPreview = clip.notes.length > 140 ? `${clip.notes.slice(0, 140)}…` : clip.notes
+  const favorite = clip.tags.some((tag) => tag.toLowerCase() === FAVORITE_TAG.toLowerCase())
+
+  function toggleTag(tag: string) {
+    if (clip.tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
+      onRemoveTag(tag)
+    } else if (clip.tags.length < MAX_TAGS_PER_CLIP) {
+      onAddTag(tag)
+    } else {
+      toast('info', `A clip can have up to ${MAX_TAGS_PER_CLIP} tags`)
+    }
+  }
 
   return (
     <li
-      role="listitem"
-      className={`group border-l-2 ${
-        isSelected ? 'border-accent bg-accent-subtle' : 'border-transparent hover:bg-surface-sunken/50'
+      className={`rounded-lg border p-2 transition-colors ${
+        isSelected ? 'border-accent bg-accent-subtle' : 'border-border-subtle bg-surface-elevated hover:border-border'
       }`}
     >
-      <div className="flex items-center gap-2 px-2 py-1.5">
-        <div
-          className="w-3 h-3 rounded-full flex-shrink-0"
-          style={{ backgroundColor: clip.color }}
-          aria-hidden="true"
-        />
-        <span className="text-xs text-text-disabled w-4 flex-shrink-0 text-right">{index + 1}</span>
+      <div className="flex items-start gap-2">
+        <ClipThumbnail clip={clip} onSelect={onSelect} observe={observeThumbnail} />
+        <div className="min-w-0 flex-1">
+          <div className="flex h-5 items-center gap-1.5">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: clip.color }} aria-hidden="true" />
+            {isEditing ? (
+              <input
+                ref={inputRef}
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitRename()
+                  if (e.key === 'Escape') cancelRename()
+                }}
+                aria-label={`Rename clip ${index + 1}`}
+                className="min-w-0 flex-1 rounded bg-surface-sunken px-1 text-[13px] text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={onSelect}
+                onDoubleClick={startRename}
+                aria-current={isSelected || undefined}
+                className="min-w-0 truncate rounded text-left text-[13px] font-semibold text-text-primary hover:text-accent"
+                title={clip.name}
+              >
+                {clip.name}
+              </button>
+            )}
+            {!isSelected && clip.notes.length > 0 && (
+              <span title={notesPreview} aria-label="Has notes" className="ml-auto shrink-0">
+                <StickyNote className="h-3 w-3 text-text-secondary" />
+              </span>
+            )}
+          </div>
 
-        {isEditing ? (
-          <input
-            ref={inputRef}
-            type="text"
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitRename()
-              if (e.key === 'Escape') cancelRename()
-            }}
-            aria-label={`Rename clip ${index + 1}`}
-            className="flex-1 min-w-0 px-1 py-0.5 bg-surface-sunken rounded text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
-          />
-        ) : (
-          <button
-            onClick={onSelect}
-            onDoubleClick={() => setIsEditing(true)}
-            className="flex-1 min-w-0 text-left text-sm truncate text-text-secondary"
-            title={clip.name}
-          >
-            {clip.name}
-          </button>
-        )}
-
-        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          <IconButton
-            onClick={() => setIsEditing(true)}
-            title="Rename clip"
-            aria-label={`Rename clip ${index + 1}`}
-            size="sm"
-          >
-            <Pencil className="w-3 h-3" />
-          </IconButton>
-          <IconButton
-            onClick={onMoveUp}
-            disabled={isFirst}
-            title="Move up"
-            aria-label={`Move clip ${index + 1} up`}
-            size="sm"
-          >
-            <ChevronUp className="w-3 h-3" />
-          </IconButton>
-          <IconButton
-            onClick={onMoveDown}
-            disabled={isLast}
-            title="Move down"
-            aria-label={`Move clip ${index + 1} down`}
-            size="sm"
-          >
-            <ChevronDown className="w-3 h-3" />
-          </IconButton>
-          <IconButton
-            onClick={onDelete}
-            title="Delete clip"
-            aria-label={`Delete clip ${index + 1}`}
-            size="sm"
-            className="hover:text-error"
-          >
-            <Trash2 className="w-3 h-3" />
-          </IconButton>
+          <div className="truncate font-mono text-[10px] tabular-nums leading-[14px] text-text-secondary">
+            {formatClipTimecode(clip.start)}&ndash;{formatClipTimecode(clip.end)}
+          </div>
+          <div className="-ml-1 flex items-center">
+            <IconButton
+              onClick={() => toggleTag(FAVORITE_TAG)}
+              title={favorite ? 'Remove from favorites' : 'Add to favorites'}
+              aria-label={`Favorite clip ${index + 1}`}
+              aria-pressed={favorite}
+              size="sm"
+              className={`!h-5 !w-6 ${favorite ? '!text-warning' : ''}`}
+            >
+              <Star className={`h-3 w-3 ${favorite ? 'fill-current' : ''}`} />
+            </IconButton>
+            <IconButton
+              onClick={onSetLoop}
+              title="Set In/Out to this clip's range"
+              aria-label={`Set loop to clip ${index + 1}`}
+              size="sm"
+              className="!h-5 !w-6 hover:!text-accent"
+            >
+              <Repeat className="h-3 w-3" />
+            </IconButton>
+            <IconButton
+              onClick={startRename}
+              title="Rename clip"
+              aria-label={`Rename clip ${index + 1}`}
+              size="sm"
+              className="!h-5 !w-6"
+            >
+              <Pencil className="h-3 w-3" />
+            </IconButton>
+            <IconButton
+              onClick={onMoveUp}
+              disabled={isFirst}
+              title="Move up"
+              aria-label={`Move clip ${index + 1} up`}
+              size="sm"
+              className="!h-5 !w-6"
+            >
+              <ChevronUp className="h-3 w-3" />
+            </IconButton>
+            <IconButton
+              onClick={onMoveDown}
+              disabled={isLast}
+              title="Move down"
+              aria-label={`Move clip ${index + 1} down`}
+              size="sm"
+              className="!h-5 !w-6"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </IconButton>
+            <IconButton
+              onClick={onDelete}
+              title="Delete clip"
+              aria-label={`Delete clip ${index + 1}`}
+              size="sm"
+              className="!h-5 !w-6 hover:!text-error"
+            >
+              <Trash2 className="h-3 w-3" />
+            </IconButton>
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 px-2 pb-1.5 pl-9 text-xs text-text-tertiary">
-        <button
-          onClick={onSelect}
-          title="Jump to start"
-          aria-label={`Jump to start of clip ${index + 1}`}
-          className="hover:text-text-primary flex-shrink-0"
-        >
-          <Play className="w-3 h-3" />
-        </button>
-        <span className="truncate">
-          {formatClipTimecode(clip.start)}&ndash;{formatClipTimecode(clip.end)}
-        </span>
-        <span className="text-text-disabled flex-shrink-0">({formatClipTimecode(duration)})</span>
-        <button
-          onClick={onSetLoop}
-          title="Set In/Out to this clip's range"
-          aria-label={`Set loop to clip ${index + 1}`}
-          className="ml-auto flex items-center gap-1 hover:text-accent flex-shrink-0"
-        >
-          <Repeat className="w-3 h-3" />
-          Loop
-        </button>
-      </div>
-
-      {/* Tag chips + notes indicator, always visible when present. */}
-      {(clip.tags.length > 0 || clip.notes.length > 0) && (
-        <div className="flex items-center gap-1 px-2 pb-1.5 pl-9 flex-wrap">
-          {clip.tags.map((tag) => (
-            <TagChip key={tag} tag={tag} />
-          ))}
-          {clip.notes.length > 0 && (
-            <span title={notesPreview} aria-label="Has notes" className="flex-shrink-0">
-              <StickyNote className="w-3 h-3 text-text-disabled" />
-            </span>
-          )}
+      {!isSelected && clip.tags.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          {clip.tags.map((tag) => <TagChip key={tag} tag={tag} label={tagLabels.get(tag.toLowerCase())} />)}
         </div>
       )}
 
       {/* Tag/notes editor, only for the selected clip. */}
       {isSelected && (
-        <div className="px-2 pb-2 pl-9 space-y-1.5">
+        <div className="mt-1.5 space-y-1.5">
           <div className="relative">
             <div className="flex items-center gap-1 flex-wrap px-1.5 py-1 bg-surface-sunken rounded border border-border-subtle focus-within:ring-1 focus-within:ring-accent">
               {clip.tags.map((tag) => (
-                <TagChip key={tag} tag={tag} onRemove={() => onRemoveTag(tag)} />
+                <TagChip key={tag} tag={tag} label={tagLabels.get(tag.toLowerCase())} onRemove={() => onRemoveTag(tag)} />
               ))}
               <input
                 type="text"
@@ -428,7 +491,7 @@ function ClipRow({
                 onBlur={commitTagDraft}
                 placeholder={clip.tags.length === 0 ? 'Add tag…' : ''}
                 aria-label={`Add tag to clip ${index + 1}`}
-                className="flex-1 min-w-[3.5rem] bg-transparent text-xs text-text-primary focus:outline-none placeholder:text-text-disabled"
+                className="flex-1 min-w-[3.5rem] bg-transparent text-xs text-text-primary focus:outline-none placeholder:text-text-tertiary"
               />
             </div>
             {tagSuggestions.length > 0 && (
@@ -444,19 +507,20 @@ function ClipRow({
                     }}
                     className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none opacity-80 hover:opacity-100 ${hashTagColorClass(suggestion)}`}
                   >
-                    {suggestion}
+                    {tagLabels.get(suggestion.toLowerCase()) ?? suggestion}
                   </button>
                 ))}
               </div>
             )}
           </div>
+          <PlayerPicker label="Associate roster players" roster={roster} selected={clip.tags} onToggle={toggleTag} />
           <textarea
             value={clip.notes}
             onChange={(e) => onSetNotes(e.target.value)}
             placeholder="Notes…"
             rows={2}
             aria-label={`Notes for clip ${index + 1}`}
-            className="w-full px-2 py-1 bg-surface-sunken text-text-primary text-xs rounded border border-border-subtle focus:outline-none focus:border-accent resize-none placeholder:text-text-disabled"
+            className="w-full px-2 py-1 bg-surface-sunken text-text-primary text-xs rounded border border-border-subtle focus:outline-none focus:border-accent resize-none placeholder:text-text-tertiary"
           />
         </div>
       )}
@@ -465,6 +529,7 @@ function ClipRow({
 }
 
 interface ClipPanelProps {
+  videoSrc: string
   isOpen: boolean
   onToggle: () => void
   onExportClips: () => void
@@ -472,20 +537,33 @@ interface ClipPanelProps {
   onExportReel: (tags: string[]) => void
 }
 
-export default function ClipPanel({ isOpen, onToggle, onExportClips, onExportReel }: ClipPanelProps) {
+export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, onExportReel }: ClipPanelProps) {
   const {
     clips, selectedClipId, addClip, updateClip, removeClip, moveClip, selectClip,
     addClipTag, removeClipTag, setClipNotes,
   } = useClipStore()
-  const { inPoint, outPoint, seek, setInPoint, setOutPoint } = useVideoStore()
+  const inPoint = useVideoStore((s) => s.inPoint)
+  const outPoint = useVideoStore((s) => s.outPoint)
+  const seek = useVideoStore((s) => s.seek)
+  const setInPoint = useVideoStore((s) => s.setInPoint)
+  const setOutPoint = useVideoStore((s) => s.setOutPoint)
   const stickyTags = useClipPrefsStore((s) => s.stickyTags)
+  const roster = useCoachingStore((s) => s.roster)
+  const inShortcut = useShortcutKeyLabel('inout.setIn')
+  const outShortcut = useShortcutKeyLabel('inout.setOut')
+  const addShortcut = useShortcutKeyLabel('clip.add')
+  const markShortcut = useShortcutKeyLabel('clip.markMoment')
 
   const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
+  const [showSettings, setShowSettings] = useState(false)
+  const observeThumbnail = useMemo(() => createClipThumbnailLoader(videoSrc), [videoSrc])
 
   const hasInOut = inPoint !== null && outPoint !== null && outPoint > inPoint
-  const totalDuration = clips.reduce((sum, clip) => sum + (clip.end - clip.start), 0)
+  const totalDuration = useMemo(() => clips.reduce((sum, clip) => sum + (clip.end - clip.start), 0), [clips])
 
   const allTags = useMemo(() => collectAllTags(clips), [clips])
+  const tagLabels = useMemo(() => new Map(roster.map((player) => [player.tag.toLowerCase(), playerLabel(player)])), [roster])
+  const clipIndices = useMemo(() => new Map(clips.map((clip, index) => [clip.id, index])), [clips])
 
   const filteredClips = useMemo(() => {
     if (filterTags.size === 0) return clips
@@ -538,105 +616,132 @@ export default function ClipPanel({ isOpen, onToggle, onExportClips, onExportRee
   }
 
   return (
-    <div className="w-72 flex-1 min-h-0 bg-surface-elevated border-l border-border-subtle flex flex-col animate-slide-in-right">
-      {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
-        <h3 className="text-sm font-medium text-text-secondary">
-          Clips ({clips.length})
-        </h3>
-        <div className="flex items-center gap-2">
+    <section aria-label="Clip library" className="flex min-h-0 w-72 max-w-[100vw] flex-1 flex-col border-l border-border-subtle bg-surface-elevated">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Scissors aria-hidden="true" className="h-4 w-4 shrink-0 text-text-secondary" />
+          <h3 className="text-sm font-semibold text-text-primary">Clips</h3>
+          <span aria-label={`${clips.length} clips`} className="font-mono text-[11px] text-text-secondary">{clips.length}</span>
+        </div>
+        <div className="flex items-center">
           {clips.length > 0 && (
-            <span className="text-xs text-text-disabled">{formatClipTimecode(totalDuration)}</span>
+            <span title="Total clip duration" className="mr-1 font-mono text-[11px] tabular-nums text-text-secondary">
+              {formatClipTimecode(totalDuration)}
+            </span>
           )}
-          <IconButton onClick={onToggle} title="Close panel" aria-label="Close clips panel" size="sm">
-            <ChevronRight className="w-4 h-4" />
+          <IconButton
+            onClick={() => setShowSettings((value) => !value)}
+            aria-expanded={showSettings}
+            title="Clip settings"
+            aria-label="Clip settings"
+            size="sm"
+            className={showSettings ? '!text-accent' : undefined}
+          >
+            <Settings2 className="h-4 w-4" />
+          </IconButton>
+          <IconButton onClick={onToggle} title="Close clips panel" aria-label="Close clips panel" size="sm">
+            <ChevronRight className="h-4 w-4" />
           </IconButton>
         </div>
       </div>
 
-      <MarkMomentSettings />
-      <StickyTagsControl />
-      <FilterBar
-        allTags={allTags}
-        filterTags={filterTags}
-        onToggle={toggleFilterTag}
-        filteredCount={filteredClips.length}
-        totalCount={clips.length}
-      />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface-base">
+        <CoachingPanel />
+        {showSettings && (
+          <div className="border-b border-border-subtle bg-surface-elevated">
+            <MarkMomentSettings />
+            <StickyTagsControl />
+          </div>
+        )}
+        <FilterBar
+          allTags={allTags}
+          roster={roster}
+          tagLabels={tagLabels}
+          filterTags={filterTags}
+          onToggle={toggleFilterTag}
+          onClear={() => setFilterTags(new Set())}
+          filteredCount={filteredClips.length}
+          totalCount={clips.length}
+        />
+        {clips.length === 0 ? (
+          <div className="mx-auto max-w-[15rem] px-3 py-4 text-center">
+            <h4 className="mb-1.5 text-xs font-semibold text-text-primary">No clips yet</h4>
+            <p className="text-xs leading-relaxed text-text-secondary">
+              Set In {inShortcut && <Kbd>{inShortcut}</Kbd>} and Out {outShortcut && <Kbd>{outShortcut}</Kbd>}, then select Add clip.
+              {markShortcut && <> Press <Kbd>{markShortcut}</Kbd> to mark a moment around the playhead.</>}
+            </p>
+          </div>
+        ) : filteredClips.length === 0 ? (
+          <p className="px-3 py-4 text-center text-xs text-text-secondary">No clips match these tags.</p>
+        ) : (
+          <ul role="list" aria-label="Clips" className="space-y-1.5 p-2">
+            {filteredClips.map((clip) => {
+              const index = clipIndices.get(clip.id)!
+              return (
+                <ClipRow
+                  key={clip.id}
+                  clip={clip}
+                  index={index}
+                  isSelected={selectedClipId === clip.id}
+                  observeThumbnail={observeThumbnail}
+                  allTags={allTags}
+                  roster={roster}
+                  tagLabels={tagLabels}
+                  onSelect={() => handleSelect(clip)}
+                  onRename={(name) => updateClip(clip.id, { name })}
+                  onSetLoop={() => handleSetLoop(clip)}
+                  onDelete={() => removeClip(clip.id)}
+                  onMoveUp={() => moveClip(clip.id, index - 1)}
+                  onMoveDown={() => moveClip(clip.id, index + 1)}
+                  onAddTag={(tag) => addClipTag(clip.id, tag)}
+                  onRemoveTag={(tag) => removeClipTag(clip.id, tag)}
+                  onSetNotes={(notes) => setClipNotes(clip.id, notes)}
+                  isFirst={index === 0}
+                  isLast={index === clips.length - 1}
+                />
+              )
+            })}
+          </ul>
+        )}
+      </div>
 
-      {/* Clip list */}
-      {clips.length === 0 ? (
-        <div className="flex-1 flex items-center justify-center p-4">
-          <p className="text-xs text-text-tertiary text-center leading-relaxed">
-            <Scissors className="w-5 h-5 mx-auto mb-2 text-text-disabled" />
-            Set In (<Kbd>I</Kbd>) and Out (<Kbd>O</Kbd>), then press <Kbd>Shift</Kbd>+<Kbd>C</Kbd> to
-            add a clip, or press <Kbd>X</Kbd> to mark a moment around the playhead.
-          </p>
-        </div>
-      ) : (
-        <ul role="list" aria-label="Clips" className="flex-1 overflow-y-auto">
-          {filteredClips.map((clip) => {
-            const index = clips.findIndex((c) => c.id === clip.id)
-            return (
-              <ClipRow
-                key={clip.id}
-                clip={clip}
-                index={index}
-                isSelected={selectedClipId === clip.id}
-                allTags={allTags}
-                onSelect={() => handleSelect(clip)}
-                onRename={(name) => updateClip(clip.id, { name })}
-                onSetLoop={() => handleSetLoop(clip)}
-                onDelete={() => removeClip(clip.id)}
-                onMoveUp={() => moveClip(clip.id, index - 1)}
-                onMoveDown={() => moveClip(clip.id, index + 1)}
-                onAddTag={(tag) => addClipTag(clip.id, tag)}
-                onRemoveTag={(tag) => removeClipTag(clip.id, tag)}
-                onSetNotes={(notes) => setClipNotes(clip.id, notes)}
-                isFirst={index === 0}
-                isLast={index === clips.length - 1}
-              />
-            )
-          })}
-        </ul>
-      )}
-
-      {/* Footer actions */}
-      <div className="px-3 py-2 border-t border-border-subtle flex flex-col gap-2">
+      <div className="grid shrink-0 grid-cols-2 gap-1.5 border-t border-border-subtle p-2">
         <Button
           onClick={handleAddClip}
           disabled={!hasInOut}
           variant="secondary"
           size="sm"
-          title={hasInOut ? 'Add clip from In/Out (Shift+C)' : 'Set In (I) and Out (O) first'}
+          className="col-span-2 min-h-7"
+          title={hasInOut ? `Add clip from In/Out${addShortcut ? ` (${addShortcut})` : ''}` : 'Set In and Out first'}
           aria-label="Add clip from current in/out points"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="h-3.5 w-3.5" />
           Add clip
         </Button>
         <Button
           onClick={onExportClips}
           disabled={clips.length === 0}
           size="sm"
+          className="min-h-7"
           title={clips.length === 0 ? 'Add at least one clip first' : 'Export clips'}
           aria-label="Export clips"
         >
-          <Download className="w-3.5 h-3.5" />
-          Export clips&hellip;
+          <Download className="h-3.5 w-3.5" />
+          Export clips
         </Button>
         <Button
           onClick={() => onExportReel(allTags.filter((tag) => filterTags.has(tag.toLowerCase())))}
           disabled={clips.length === 0}
           variant="secondary"
           size="sm"
+          className="min-h-7"
           title={clips.length === 0 ? 'Add at least one clip first' : 'Join clips into one highlight reel'}
           aria-label="Export highlight reel"
         >
-          <Clapperboard className="w-3.5 h-3.5" />
-          Export reel&hellip;
+          <Clapperboard className="h-3.5 w-3.5" />
+          Export reel
         </Button>
       </div>
-    </div>
+    </section>
   )
 }
-

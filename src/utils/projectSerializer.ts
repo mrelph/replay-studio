@@ -1,3 +1,4 @@
+import { readCamera, type CameraKey } from './camera'
 import type { Annotation } from '@/stores/drawingStore'
 import type { Clip } from '@/types/clip'
 import { CLIP_COLORS } from '@/stores/clipStore'
@@ -19,6 +20,8 @@ export interface SerializedAnnotation {
   fadeOut?: number
   drawIn?: number
   revealDelay?: number
+  sequenceOrder?: number
+  sequencePause?: number
   dashed?: boolean
   name?: string
   freezeDuration?: number
@@ -84,6 +87,7 @@ export interface ProjectData {
   clips?: Clip[]
   /** Added in project version 1.3; absent in older files. */
   speedRegions?: SpeedRegion[]
+  camera?: CameraKey[]
   /** Added in project version 1.5; absent in older files. */
   voiceClips?: SerializedVoiceClip[]
   /** Added in project version 1.6; absent in older files and in projects with no take. */
@@ -301,12 +305,14 @@ export function serializeProject(
   clips?: Clip[],
   speedRegions?: SpeedRegion[],
   voice?: SerializedVoiceClip[],
-  voiceRecordings?: SerializedRecording[]
+  voiceRecordings?: SerializedRecording[],
+  camera?: CameraKey[]
 ): ProjectData {
   const now = new Date().toISOString()
 
   return {
-    version: '1.6',
+    version: camera?.length || annotations.some(a => a.sequenceOrder != null || a.sequencePause != null) ? '1.7' : '1.6',
+    ...(camera?.length ? { camera: readCamera(camera) } : {}),
     name: projectName || 'Untitled Project',
     createdAt: now,
     modifiedAt: now,
@@ -326,6 +332,8 @@ export function serializeProject(
         fadeOut: ann.fadeOut,
         drawIn: ann.drawIn,
         revealDelay: ann.revealDelay,
+        sequenceOrder: ann.sequenceOrder,
+        sequencePause: ann.sequencePause,
         dashed: ann.dashed,
         name: ann.name,
         freezeDuration: ann.freezeDuration,
@@ -408,6 +416,7 @@ export function importProjectFromJSON(json: string): ProjectData {
     // Older files (version < 1.1) have no `clips` field; leave it undefined
     // so callers' `project.clips ?? []` keeps working unchanged. When present,
     // sanitize so a hand-edited or malformed entry can't reach the app.
+    if (data.camera !== undefined) data.camera = readCamera(data.camera)
     if (data.clips !== undefined) {
       data.clips = sanitizeClips(data.clips)
     }

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useThemeStore, THEME_OPTIONS, getEffectiveTheme, isDarkTheme, type ThemeMode } from './themeStore'
 
-const NEW_THEMES = ['broadcast', 'pitch', 'ice', 'court'] as const
+const NEW_THEMES = ['broadcast', 'pitch', 'ice', 'court', 'arctic', 'storm'] as const
 
 describe('themeStore', () => {
   beforeEach(() => {
@@ -9,7 +9,7 @@ describe('themeStore', () => {
     useThemeStore.setState({ theme: 'dark' })
   })
 
-  it('lists the seven themes in picker order', () => {
+  it('lists all themes in picker order', () => {
     expect(THEME_OPTIONS.map((o) => o.id)).toEqual(['dark', 'light', 'system', ...NEW_THEMES])
   })
 
@@ -20,7 +20,7 @@ describe('themeStore', () => {
     }
   })
 
-  it('resolves the four new themes to their own id', () => {
+  it('resolves custom themes to their own id', () => {
     for (const id of NEW_THEMES) {
       expect(getEffectiveTheme(id)).toBe(id)
       useThemeStore.getState().setTheme(id)
@@ -41,7 +41,7 @@ describe('themeStore', () => {
     const results = Object.fromEntries(
       (['dark', 'light', ...NEW_THEMES] as const).map((id) => [id, isDarkTheme(id)])
     )
-    expect(results).toEqual({ dark: true, light: false, broadcast: true, pitch: true, ice: false, court: true })
+    expect(results).toEqual({ dark: true, light: false, broadcast: true, pitch: true, ice: false, court: true, arctic: true, storm: true })
   })
 
   it('falls back to dark for an unknown persisted value', async () => {

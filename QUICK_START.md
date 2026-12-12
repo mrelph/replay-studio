@@ -2,6 +2,14 @@
 
 Get up and running with Replay Studio in minutes! This guide covers the essential features to start creating video annotations.
 
+## Build a teaching clip
+
+1. In **Clips → Coaching → Manage buttons and roster**, paste a roster with Number and Name columns. Select a player under Coaching, then mark a Shot. Each button includes time before and after the play. Adjust those times in the same settings.
+2. In **Camera**, choose **Set wide** before the play. Advance to the decision, drag on the small preview and choose **Set shot**. Set another wide shot later to pull back. The final framing holds until another shot.
+3. Pause at the decision. Choose a graphics preset in Drawing settings, mark the player with **Player Number** and drag a **Passing Lane** to the intended receiver. Badge numbers are entered manually.
+4. Open **Sequence** on that frame. Move the number before the pass, enter a pause and press Enter. Use **Add Hold** or **Fit Hold** if offered, then **Preview sequence**.
+5. Star the clip, filter by player in **Clips** and check the selection before **Export reel**. Save the project to keep the camera and sequence editable.
+
 ## Installation
 
 ### Download and Install
@@ -56,6 +64,14 @@ Once loaded, you can control playback:
 - **Frame-by-Frame**: Use `←` and `→` arrow keys
 - **Jump to Start/End**: Press `Home` or `End`
 
+### Review a play
+
+- Click **Mark** or press `X` during playback. Open **Clips** to jump to a thumbnail, add notes or export. **Layers** uses the same sidebar. Click the active panel again to close it.
+- Press `Q` to fit the selected clip. Use `=` and `-` to zoom around the playhead. Drag the ruler to scrub or the ends of the clip to trim. Press `0` for the full game.
+- Pan with the lower slider, horizontal scrolling or Shift + wheel. Panning turns off **Follow**. Turn it back on to bring the playhead into view.
+- Use the filmstrip button for clickable frame previews, or jump between moments with the adjacent arrows. The upper playback slider always covers the whole video.
+- **Focus** hides the sidebar and editing timeline while keeping playback and drawing available. Click **Exit focus** to restore your layout.
+
 ### 3. Choose a Drawing Tool
 
 Select a tool from the left sidebar:
@@ -70,7 +86,7 @@ Select a tool from the left sidebar:
 
 1. **Pause the video** at the point where you want to add an annotation
 2. **Select a tool** (try the Pen tool by pressing `P`)
-3. **Choose a color** from the color swatches in the left sidebar
+3. **Choose a color** by opening the color button at the top of the left toolbar
 4. **Draw on the video** by clicking and dragging
 5. Your annotation appears and will stay visible for 1.5 seconds of video time by default (change it with the Stays chips: Freeze only, 1s, 1.5s, 2s, 4s, To end)
 

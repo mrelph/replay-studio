@@ -10,10 +10,12 @@ import { STAY_TOOL_TYPES, stayTiming } from '@/utils/stayPreset'
 import { annotationStateAt } from '@/export/annotationTiming'
 import { stripReveal } from '@/export/reveal'
 import { elapsedFor, useLiveReveal, useSpeedSteps } from '@/hooks/useLiveReveal'
-import { shadowForStyle, arrowHeadSize } from '@/utils/annotationStyle'
+import { shadowForStyle } from '@/utils/annotationStyle'
 import { textFormatProps } from '@/utils/textFormat'
 import type { CanvasTool, ToolContext } from './tools/types'
 import { ringTool } from './tools/ringTool'
+import { badgeTool } from './tools/badgeTool'
+import { createDirectionTool } from './tools/directionTool'
 import { zoneTool } from './tools/zoneTool'
 import { calloutTool } from './tools/calloutTool'
 import { liveToolContext as toolContext } from './tools/toolContext'
@@ -24,10 +26,14 @@ import { clearLaneSelectionOnCanvasSelect } from './canvasSelection'
 import { applyDash, dashPattern, strokeTarget, DASH_TOOL_TYPES } from '@/utils/lineDash'
 
 /** Tools whose pointer-down starts a new drawing, which stops the video on that frame. */
-const DRAW_FRAME_TOOLS = new Set(['pen', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'spotlight', 'magnifier', 'ring', 'zone', 'callout'])
+const DRAW_FRAME_TOOLS = new Set(['pen', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'spotlight', 'magnifier', 'ring', 'zone', 'badge', 'pass', 'callout'])
 
 /** Tools built as modules (see tools/types.ts); the mouse handlers delegate to them before the built-in switch. */
 const NEW_TOOLS: Partial<Record<ToolType, CanvasTool>> = {
+  arrow: createDirectionTool('arrow'),
+  'arc-arrow': createDirectionTool('arc-arrow'),
+  pass: createDirectionTool('pass'),
+  badge: badgeTool,
   ring: ringTool,
   zone: zoneTool,
   callout: calloutTool,
@@ -75,7 +81,6 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
   const isDrawingRef = useRef(false)
   const startPointRef = useRef({ x: 0, y: 0 })
   const currentShapeRef = useRef<fabric.Line | fabric.Circle | fabric.Rect | fabric.Ellipse | fabric.Group | fabric.Path | null>(null)
-  const arcPointsRef = useRef<{ x: number; y: number }[]>([])
   // Frame time captured at pointer-down, stamped on the drawing when it is committed.
   const drawTimeRef = useRef<number | null>(null)
 
@@ -83,6 +88,13 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
   const calcDimensions = useCallback(() => {
     if (!videoElement || !containerRef.current) return { width: 0, height: 0, offsetX: 0, offsetY: 0 }
 
+    // Both elements share the camera transform. Measure their unscaled
+    // stage so Fabric keeps its native drawing coordinates while zooming.
+    const stage = videoElement.closest('[data-camera-stage]')
+    if (stage && stage.contains(containerRef.current)) {
+      const { width, height } = stage.getBoundingClientRect()
+      return { width, height, offsetX: 0, offsetY: 0 }
+    }
     const videoRect = videoElement.getBoundingClientRect()
     const containerRect = containerRef.current.getBoundingClientRect()
 
@@ -457,7 +469,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
           fadeOut: defaults.fadeOut,
         }
     const annotationId = id || `${toolType}-${Date.now()}`
-    const dashed = DASH_TOOL_TYPES.has(toolType) ? useToolStore.getState().lineDash === 'dashed' : undefined
+    const dashed = DASH_TOOL_TYPES.has(toolType) ? toolType === 'pass' || useToolStore.getState().lineDash === 'dashed' : undefined
     // A preview dashed before D switched back to solid mid-drag is cleared too.
     if (dashed || (dashed === false && strokeTarget(object, toolType).strokeDashArray)) applyDash(object, toolType, dashed)
 
@@ -576,43 +588,6 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
     const canvas = fabricRef.current
     if (!canvas) return
 
-    // Helper: find control point for arc-arrow from tracked mouse positions
-    const calculateArcControlPoint = (
-      start: { x: number; y: number },
-      end: { x: number; y: number },
-      trackedPoints: { x: number; y: number }[]
-    ) => {
-      const dx = end.x - start.x
-      const dy = end.y - start.y
-      const len = Math.sqrt(dx * dx + dy * dy)
-      if (len === 0) return { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
-
-      // Unit vector along start→end and its perpendicular
-      const ux = dx / len
-      const uy = dy / len
-      const px = -uy  // perpendicular
-      const py = ux
-
-      // Find max perpendicular deviation (signed) from tracked points
-      let maxDev = 0
-      for (const pt of trackedPoints) {
-        const relX = pt.x - start.x
-        const relY = pt.y - start.y
-        const dev = relX * px + relY * py  // signed perpendicular distance
-        if (Math.abs(dev) > Math.abs(maxDev)) {
-          maxDev = dev
-        }
-      }
-
-      // Control point at midpoint of start→end, offset perpendicular by 2x max deviation
-      const midX = (start.x + end.x) / 2
-      const midY = (start.y + end.y) / 2
-      return {
-        x: midX + px * maxDev * 2,
-        y: midY + py * maxDev * 2,
-      }
-    }
-
     // Erase tool state
     let erasePoints: { x: number; y: number }[] = []
     let erasePreview: fabric.Line[] = []
@@ -658,34 +633,6 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
             strokeWidth: Math.max(strokeWidth, 3),
             strokeLineCap: 'round',
             shadow: shadowForStyle(annotationStyle, strokeColor),
-            selectable: false,
-            evented: false,
-          })
-          break
-
-        case 'arc-arrow': {
-          // Create arc arrow preview path
-          arcPointsRef.current = [{ x: pointer.x, y: pointer.y }]
-          const arcPath = new fabric.Path(`M ${pointer.x} ${pointer.y} L ${pointer.x} ${pointer.y}`, {
-            stroke: strokeColor,
-            strokeWidth: Math.max(strokeWidth, 4),
-            fill: 'transparent',
-            strokeLineCap: 'round',
-            shadow: shadowForStyle(annotationStyle, strokeColor, 15),
-            selectable: false,
-            evented: false,
-          })
-          shape = arcPath
-          break
-        }
-
-        case 'arrow':
-          // Create broadcast-style arrow with glow effect
-          shape = new fabric.Line([pointer.x, pointer.y, pointer.x, pointer.y], {
-            stroke: strokeColor,
-            strokeWidth: Math.max(strokeWidth, 4),
-            strokeLineCap: 'round',
-            shadow: shadowForStyle(annotationStyle, strokeColor, 15),
             selectable: false,
             evented: false,
           })
@@ -947,30 +894,6 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       const shape = currentShapeRef.current
       const start = startPointRef.current
 
-      // Arc arrow: update bezier preview
-      if (currentTool === 'arc-arrow' && shape instanceof fabric.Path) {
-        arcPointsRef.current.push({ x: pointer.x, y: pointer.y })
-        const cp = calculateArcControlPoint(start, pointer, arcPointsRef.current)
-        canvas.remove(shape)
-        const newPath = new fabric.Path(
-          `M ${start.x} ${start.y} Q ${cp.x} ${cp.y} ${pointer.x} ${pointer.y}`,
-          {
-            stroke: strokeColor,
-            strokeWidth: Math.max(strokeWidth, 4),
-            fill: 'transparent',
-            strokeLineCap: 'round',
-            shadow: shadowForStyle(annotationStyle, strokeColor, 15),
-            selectable: false,
-            evented: false,
-          }
-        )
-        if (useToolStore.getState().lineDash === 'dashed') applyDash(newPath, 'path', true)
-        canvas.add(newPath)
-        currentShapeRef.current = newPath
-        canvas.renderAll()
-        return
-      }
-
       if (shape instanceof fabric.Line) {
         (shape as fabric.Line).set({ x2: pointer.x, y2: pointer.y })
       } else if (shape instanceof fabric.Rect) {
@@ -1062,97 +985,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       const shape = currentShapeRef.current
       ;(shape as fabric.Object).set({ selectable: true, evented: true })
 
-      // Arc arrow: finalize with arrowhead
-      if (currentTool === 'arc-arrow' && shape instanceof fabric.Path) {
-        const start = startPointRef.current
-        const pts = arcPointsRef.current
-        const end = pts.length > 1 ? pts[pts.length - 1] : start
-        const cp = calculateArcControlPoint(start, end, pts)
-
-        // Arrowhead angle from tangent at endpoint = direction from control point to endpoint
-        const angle = Math.atan2(end.y - cp.y, end.x - cp.x)
-        const shaftWidth = Math.max(strokeWidth, 4)
-        const { length: headLength, width: headWidth } = arrowHeadSize(shaftWidth)
-
-        canvas.remove(shape)
-
-        const finalPath = new fabric.Path(
-          `M ${start.x} ${start.y} Q ${cp.x} ${cp.y} ${end.x} ${end.y}`,
-          {
-            stroke: strokeColor,
-            strokeWidth: shaftWidth,
-            fill: 'transparent',
-            strokeLineCap: 'round',
-            shadow: shadowForStyle(annotationStyle, strokeColor, 15),
-            selectable: false,
-            evented: false,
-          }
-        )
-
-        const arrowHead = new fabric.Triangle({
-          left: end.x,
-          top: end.y,
-          width: headWidth * 2,
-          height: headLength,
-          fill: strokeColor,
-          stroke: strokeColor,
-          strokeWidth: 1,
-          angle: (angle * 180 / Math.PI) + 90,
-          originX: 'center',
-          originY: 'bottom',
-          shadow: shadowForStyle(annotationStyle, strokeColor, 15),
-        })
-
-        const arcGroup = new fabric.Group([finalPath, arrowHead], {
-          selectable: true,
-          evented: true,
-        })
-        canvas.add(arcGroup)
-        createAnnotation(arcGroup, 'arc-arrow')
-
-        arcPointsRef.current = []
-        isDrawingRef.current = false
-        currentShapeRef.current = null
-        setIsDrawing(false)
-        return
-      }
-
-      // Add broadcast-style arrowhead and group with line
-      if (currentTool === 'arrow' && shape instanceof fabric.Line) {
-        const x1 = (shape as fabric.Line).x1 || 0
-        const y1 = (shape as fabric.Line).y1 || 0
-        const x2 = (shape as fabric.Line).x2 || 0
-        const y2 = (shape as fabric.Line).y2 || 0
-
-        const angle = Math.atan2(y2 - y1, x2 - x1)
-        const { length: headLength, width: headWidth } = arrowHeadSize((shape as fabric.Line).strokeWidth || 4)
-
-        // Create filled triangle arrowhead
-        const arrowHead = new fabric.Triangle({
-          left: x2,
-          top: y2,
-          width: headWidth * 2,
-          height: headLength,
-          fill: strokeColor,
-          stroke: strokeColor,
-          strokeWidth: 1,
-          angle: (angle * 180 / Math.PI) + 90,
-          originX: 'center',
-          originY: 'bottom',
-          shadow: shadowForStyle(annotationStyle, strokeColor, 15),
-        })
-
-        // Remove the line and create a group with both line and arrowhead
-        canvas.remove(shape)
-        const arrowGroup = new fabric.Group([shape, arrowHead], {
-          selectable: true,
-          evented: true,
-        })
-        canvas.add(arrowGroup)
-        createAnnotation(arrowGroup, currentTool)
-      } else {
-        createAnnotation(shape, currentTool)
-      }
+      createAnnotation(shape, currentTool)
 
       isDrawingRef.current = false
       currentShapeRef.current = null

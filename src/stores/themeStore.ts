@@ -9,6 +9,8 @@ export const THEME_OPTIONS = [
   { id: 'pitch', label: 'Floodlit Pitch' },
   { id: 'ice', label: 'Arena Ice' },
   { id: 'court', label: 'Courtside' },
+  { id: 'arctic', label: 'Arctic' },
+  { id: 'storm', label: 'Storm' },
 ] as const
 
 export type ThemeMode = (typeof THEME_OPTIONS)[number]['id']
@@ -42,13 +44,14 @@ export function getEffectiveTheme(theme: ThemeMode): EffectiveTheme {
 export const useThemeStore = create<ThemeStore>()(
   persist(
     (set, get) => ({
-      theme: 'dark',
+      theme: 'arctic',
       setTheme: (theme) => set({ theme: isThemeMode(theme) ? theme : 'dark' }),
       resolvedTheme: () => getEffectiveTheme(get().theme),
     }),
     {
       name: 'replay-studio-theme',
       merge: (persisted, current) => {
+        if (!persisted) return current
         const theme = (persisted as { theme?: unknown } | undefined)?.theme
         return { ...current, theme: isThemeMode(theme) ? theme : 'dark' }
       },

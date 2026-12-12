@@ -109,7 +109,7 @@ describe('shortcutsStore', () => {
     resetToDefaults()
 
     expect(getActionForKey('p', false, false, false)).toBe('tool.pen')
-    expect(getActionForKey('q', false, false, false)).toBeUndefined()
+    expect(getActionForKey('q', false, false, false)).toBe('timeline.fit')
   })
 })
 

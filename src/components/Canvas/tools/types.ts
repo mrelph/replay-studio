@@ -1,4 +1,6 @@
 import type { AnnotationStyle } from '@/utils/annotationStyle'
+import type { GraphicsPreset } from '@/utils/graphicsPresets'
+import type { LineDash } from '@/utils/lineDash'
 import type { TextFormat } from '@/utils/textFormat'
 
 export interface ToolPoint { x: number; y: number }
@@ -9,6 +11,9 @@ export interface ToolContext {
   strokeWidth: number
   style: AnnotationStyle
   textFormat: TextFormat
+  graphics?: GraphicsPreset
+  lineDash?: LineDash
+  badgeNumber?: string
   /** Stamps the captured frame time and does everything createAnnotation does. */
   commit(object: fabric.Object, toolType: string): void
 }

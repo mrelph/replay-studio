@@ -29,4 +29,16 @@ describe('sequenceFrame', () => {
   it('caps the hold', () => {
     expect(sequenceFrame(Array.from({ length: 200 }, (_, i) => ({ id: String(i), drawIn: 0.4 }))).hold).toBe(30)
   })
+
+  it('applies explicit order, ramp lengths, and pauses before new drawings', () => {
+    const sequence = sequenceFrame([
+      { id: 'first in creation order', sequenceOrder: 1, drawIn: 0.4, sequencePause: 0.5 },
+      { id: 'first to reveal', sequenceOrder: 0, fadeIn: 0.6, sequencePause: 0.1 },
+      { id: 'new drawing', drawIn: 0.2 },
+    ])
+    expect([...sequence.delays.keys()]).toEqual(['first to reveal', 'first in creation order', 'new drawing'])
+    expect(sequence.delays.get('first in creation order')).toBeCloseTo(0.7)
+    expect(sequence.delays.get('new drawing')).toBeCloseTo(1.6)
+    expect(sequence.hold).toBe(2.8)
+  })
 })

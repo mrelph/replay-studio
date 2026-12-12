@@ -6,7 +6,7 @@ import { revealKind } from '@/export/reveal'
 import { TOOL_ACTION_MAP } from '@/hooks/useKeyboardShortcuts'
 import { DEFAULT_SHORTCUTS } from '@/stores/shortcutsStore'
 
-const REVEAL_KINDS = ['stroke', 'arrow', 'ring', 'callout', 'none']
+const REVEAL_KINDS = ['stroke', 'arrow', 'ring', 'zone', 'badge', 'callout', 'none']
 
 describe.each(IMPLEMENTED_DRAW_TOOLS)('%s is fully registered', (tool) => {
   const annotationTypes = [tool, ...(ANNOTATION_TOOL_TYPE[tool] ? [ANNOTATION_TOOL_TYPE[tool] as string] : [])]

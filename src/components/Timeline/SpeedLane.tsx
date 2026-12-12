@@ -6,6 +6,7 @@ import { useVoiceStore } from '@/stores/voiceStore'
 import { Button } from '@/components/ui'
 import { SPEED_CHIPS, formatSpeed, type SpeedRegion } from '@/utils/speedRegions'
 import { dragSpeedRegion, rampFraction } from '@/utils/speedLane'
+import { timelineRange, timelineTimeAt, type TimelineViewport } from '@/utils/timelineViewport'
 
 type Edge = 'move' | 'start' | 'end'
 
@@ -13,10 +14,11 @@ interface Drag {
   edge: Edge
   origin: SpeedRegion
   grabOffset: number
+  edgeOffset: number
+  viewport: TimelineViewport
+  rect: DOMRect
   region: SpeedRegion
 }
-
-const RAMP_FADE = 'linear-gradient(to right, rgba(0,0,0,0.45), rgba(0,0,0,0))'
 
 function selectSpeedRegion(id: string) {
   useDrawingStore.getState().selectAnnotation(null)
@@ -24,7 +26,7 @@ function selectSpeedRegion(id: string) {
   useSpeedStore.getState().select(id)
 }
 
-export default function SpeedLane({ duration }: { duration: number }) {
+export default function SpeedLane({ duration, viewport }: { duration: number; viewport: TimelineViewport }) {
   const regions = useSpeedStore((s) => s.regions)
   const selectedId = useSpeedStore((s) => s.selectedId)
   const laneRef = useRef<HTMLDivElement>(null)
@@ -37,15 +39,15 @@ export default function SpeedLane({ duration }: { duration: number }) {
 
     const handleMouseMove = (e: MouseEvent) => {
       const current = dragRef.current
-      const rect = laneRef.current?.getBoundingClientRect()
-      if (!current || !rect || rect.width === 0) return
-      const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+      if (!current) return
+      const { rect, viewport } = current
+      const pointer = timelineTimeAt(e.clientX, rect, viewport) - current.edgeOffset
       const { fps, currentTime } = useVideoStore.getState()
-      const region = dragSpeedRegion(current.origin, current.edge, x * duration, current.grabOffset, {
+      const region = dragSpeedRegion(current.origin, current.edge, pointer, current.grabOffset, {
         duration,
         fps,
         playhead: currentTime,
-        pxPerSecond: rect.width / duration,
+        pxPerSecond: rect.width / viewport.span,
         free: e.altKey,
       })
       const next = { ...current, region }
@@ -64,19 +66,23 @@ export default function SpeedLane({ duration }: { duration: number }) {
 
     window.addEventListener('mousemove', handleMouseMove)
     window.addEventListener('mouseup', handleMouseUp)
+    window.addEventListener('blur', handleMouseUp)
     return () => {
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mouseup', handleMouseUp)
+      window.removeEventListener('blur', handleMouseUp)
     }
   }, [dragging, duration])
 
   const startDrag = (e: React.MouseEvent, region: SpeedRegion, edge: Edge) => {
+    if (e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
     const rect = laneRef.current?.getBoundingClientRect()
-    const pointer = rect && rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * duration : region.start
+    if (!rect?.width) return
+    const pointer = timelineTimeAt(e.clientX, rect, viewport)
     selectSpeedRegion(region.id)
-    const next = { edge, origin: region, grabOffset: pointer - region.start, region }
+    const next = { edge, origin: region, grabOffset: pointer - region.start, edgeOffset: edge === 'move' ? 0 : pointer - region[edge], viewport, rect, region }
     dragRef.current = next
     setDrag(next)
   }
@@ -90,20 +96,28 @@ export default function SpeedLane({ duration }: { duration: number }) {
       {regions.map((stored) => {
         const region = drag && drag.origin.id === stored.id ? drag.region : stored
         const isSelected = selectedId === region.id
-        const left = (region.start / duration) * 100
-        const width = ((region.end - region.start) / duration) * 100
-        const ramp = `${rampFraction(region) * 100}%`
+        const range = timelineRange(region.start, region.end, viewport)
+        if (!range) return null
+        const visibleStart = Math.max(region.start, viewport.start)
+        const visibleLength = Math.min(region.end, viewport.start + viewport.span) - visibleStart
+        const rampLength = (region.end - region.start) * rampFraction(region)
+        const percent = (time: number) => ((time - visibleStart) / visibleLength) * 100
+        const backgroundImage = visibleLength > 0 ? [
+          `linear-gradient(to right, rgb(0 0 0 / 45%) ${percent(region.start)}%, transparent ${percent(region.start + rampLength)}%)`,
+          `linear-gradient(to right, transparent ${percent(region.end - rampLength)}%, rgb(0 0 0 / 45%) ${percent(region.end)}%)`,
+        ].join(', ') : undefined
         return (
           <div
             key={region.id}
             role="button"
+            data-timeline-item
             tabIndex={0}
             aria-label={`Speed region ${formatSpeed(region.speed)}`}
             aria-pressed={isSelected}
             className={`absolute top-0.5 bottom-0.5 rounded-sm cursor-grab group bg-accent overflow-hidden ${
               isSelected ? 'ring-2 ring-accent-hover z-10' : 'opacity-85 hover:opacity-100'
             }`}
-            style={{ left: `${left}%`, width: `${Math.max(width, 0.4)}%` }}
+            style={{ left: `${range.left}%`, width: `${range.width}%`, minWidth: 5, backgroundImage }}
             onMouseDown={(e) => startDrag(e, region, 'move')}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
@@ -113,25 +127,17 @@ export default function SpeedLane({ duration }: { duration: number }) {
               }
             }}
           >
-            <div
-              className="absolute left-0 top-0 bottom-0 pointer-events-none"
-              style={{ width: ramp, backgroundImage: RAMP_FADE }}
-            />
-            <div
-              className="absolute right-0 top-0 bottom-0 pointer-events-none"
-              style={{ width: ramp, backgroundImage: RAMP_FADE, transform: 'scaleX(-1)' }}
-            />
             <span className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-accent-text leading-none truncate px-1 pointer-events-none">
               {formatSpeed(region.speed)}
             </span>
-            <div
-              className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/40"
+            {range.showStart && <div
+              className="absolute left-0 top-0 bottom-0 w-1.5 max-w-[40%] cursor-ew-resize hover:bg-white/40"
               onMouseDown={(e) => startDrag(e, region, 'start')}
-            />
-            <div
-              className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/40"
+            />}
+            {range.showEnd && <div
+              className="absolute right-0 top-0 bottom-0 w-1.5 max-w-[40%] cursor-ew-resize hover:bg-white/40"
               onMouseDown={(e) => startDrag(e, region, 'end')}
-            />
+            />}
           </div>
         )
       })}

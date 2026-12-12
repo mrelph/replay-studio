@@ -1,3 +1,5 @@
+import { useCameraStore } from '@/stores/cameraStore'
+import { cameraRange } from '@/utils/camera'
 import type { Annotation } from '@/stores/drawingStore'
 import type { Clip, ClipExportQuality, ClipExportResult } from '@/types/clip'
 import { exportProjectToJSON } from '@/utils/projectSerializer'
@@ -36,6 +38,11 @@ export async function saveEditableCopy(opts: SaveEditableCopyOptions): Promise<C
   if (!cleanResult.success) return { success: false, error: cleanResult.error || 'Editable copy export failed' }
 
   const project = buildEditableProject(clip, annotations, cleanPath, baseName)
+  const shots = cameraRange(useCameraStore.getState().keys, clip.start, clip.end)
+  if (shots.length) {
+    project.version = '1.7'
+    project.camera = shots.map(k => ({ ...k, time: k.time - clip.start }))
+  }
   const writeResult = await window.electronAPI.writeFile(projectPath, exportProjectToJSON(project))
   if (!writeResult.success) return { success: false, error: writeResult.error || 'Could not save project file' }
   return { success: true }

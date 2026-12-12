@@ -1,9 +1,10 @@
 import { fabric } from '@/lib/fabric'
 import { surfaceParts } from '@/utils/surfaceShape'
 import { calloutParts } from '@/utils/calloutGeometry'
+import { badgeParts } from '@/utils/badgeGeometry'
 import { dashPattern, revealDashArray } from '@/utils/lineDash'
 
-export type RevealKind = 'stroke' | 'arrow' | 'ring' | 'callout' | 'none'
+export type RevealKind = 'stroke' | 'arrow' | 'ring' | 'zone' | 'badge' | 'callout' | 'none'
 
 const HEAD_START = 0.85
 
@@ -34,9 +35,12 @@ export function revealKind(toolType: string): RevealKind {
       return 'stroke'
     case 'arrow':
     case 'arc-arrow':
+    case 'pass':
       return 'arrow'
     case 'ring':
-      return 'ring'
+    case 'zone':
+    case 'badge':
+      return toolType
     case 'callout':
       return 'callout'
     default:
@@ -136,27 +140,45 @@ function restoreFill(fill: fabric.Object): void {
 }
 
 /** Outline draws around its edge over the first 0.85; the fill fades up from 0 to its own opacity over the rest. */
-function revealRing(group: fabric.Object, fraction: number): void {
+function revealSurface(group: fabric.Object, fraction: number): void {
+  if (!(group instanceof fabric.Group)) return
   const parts = surfaceParts(group)
   if (!parts) return
   const { fill, outline } = parts
+  const fills = [fill, ...group.getObjects().slice(2)]
   if (fraction >= 1) {
     restoreStroke(outline)
-    restoreFill(fill)
+    fills.forEach(restoreFill)
     group.dirty = true
     return
   }
   revealStroke(outline, Math.min(1, fraction / HEAD_START))
-  fadeInAfterHead(fill, fraction)
+  fills.forEach((object) => fadeInAfterHead(object, fraction))
   group.dirty = true
 }
 
 /** Hidden until the reveal passes HEAD_START, then up to the object's own opacity by 1. */
 function fadeInAfterHead(object: fabric.Object, fraction: number): void {
+  revealOpacity(object, (fraction - HEAD_START) / (1 - HEAD_START))
+}
+
+function revealOpacity(object: fabric.Object, fraction: number): void {
+  if (fraction >= 1) {
+    restoreFill(object)
+    return
+  }
   if (!fillOriginals.has(object)) fillOriginals.set(object, object.opacity)
   const original = fillOriginals.get(object) ?? 1
-  object.opacity = fraction < HEAD_START ? 0 : original * ((fraction - HEAD_START) / (1 - HEAD_START))
+  object.opacity = original * Math.max(0, fraction)
   object.dirty = true
+}
+
+function revealBadge(group: fabric.Object, fraction: number): void {
+  const parts = badgeParts(group)
+  if (!parts) return
+  revealOpacity(parts.plate, fraction / 0.75)
+  revealOpacity(parts.number, (fraction - 0.2) / 0.8)
+  group.dirty = true
 }
 
 /** The dot shows at once; the leader draws from it over the first 0.85; then the label fades in. */
@@ -214,8 +236,10 @@ export function applyReveal(object: fabric.Object, toolType: string, fraction: n
   } else if (kind === 'arrow') {
     const parts = arrowParts(object)
     if (parts) revealArrow(object, parts, fraction, dashed)
-  } else if (kind === 'ring') {
-    revealRing(object, fraction)
+  } else if (kind === 'ring' || kind === 'zone') {
+    revealSurface(object, fraction)
+  } else if (kind === 'badge') {
+    revealBadge(object, fraction)
   } else if (kind === 'callout') {
     revealCallout(object, fraction)
   }

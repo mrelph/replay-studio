@@ -10,6 +10,7 @@ export const TOOL_DEFAULTS: Record<string, ToolDefaults> = {
   path: { duration: 1.5, fadeIn: 0.1, fadeOut: 0.15, drawIn: 0.4 },
   arrow: { duration: 2, fadeIn: 0.1, fadeOut: 0.1, drawIn: 0.35 },
   'arc-arrow': { duration: 2, fadeIn: 0.1, fadeOut: 0.1, drawIn: 0.35 },
+  pass: { duration: 2, fadeIn: 0, fadeOut: 0.15, drawIn: 0.32 },
   rectangle: { duration: 2.5, fadeIn: 0, fadeOut: 0, drawIn: 0.4 },
   circle: { duration: 2.5, fadeIn: 0, fadeOut: 0, drawIn: 0.4 },
   spotlight: { duration: 1.5, fadeIn: 0.15, fadeOut: 0.25, drawIn: 0 },
@@ -18,7 +19,8 @@ export const TOOL_DEFAULTS: Record<string, ToolDefaults> = {
   text: { duration: 2.5, fadeIn: 0.05, fadeOut: 0.1, drawIn: 0 },
   line: { duration: 2, fadeIn: 0, fadeOut: 0, drawIn: 0.35 },
   ring: { duration: 2.5, fadeIn: 0, fadeOut: 0, drawIn: 0.4 },
-  zone: { duration: 2.5, fadeIn: 0.2, fadeOut: 0.15, drawIn: 0 },
+  zone: { duration: 2.5, fadeIn: 0.2, fadeOut: 0.15, drawIn: 0.35 },
+  badge: { duration: 2.5, fadeIn: 0, fadeOut: 0.15, drawIn: 0.18 },
   callout: { duration: 2.5, fadeIn: 0, fadeOut: 0.15, drawIn: 0.3 },
   select: { duration: 2.5, fadeIn: 0, fadeOut: 0, drawIn: 0 },
 }

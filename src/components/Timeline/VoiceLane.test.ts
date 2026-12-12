@@ -35,7 +35,7 @@ describe('VoiceLane', () => {
         createElement(
           Fragment,
           null,
-          createElement(VoiceLane, { duration: 20, topClass: 'top-8' }),
+          createElement(VoiceLane, { viewport: { start: 0, span: 20 }, topClass: 'top-8' }),
           createElement(VoiceDuckSelect),
           selected ? createElement(VoiceClipDetails, { clip: selected }) : null,
         ),

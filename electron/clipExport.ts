@@ -1,3 +1,5 @@
+import { MAX_CAMERA_KEYS, validCameraKey } from '../src/utils/camera'
+import { cameraFilter } from './cameraFilter'
 // Multi-clip export encoder. See docs/CLIPS_PLAN.md.
 //
 // ffmpeg decodes the source video directly (accurate input seek near the
@@ -153,6 +155,9 @@ export function validateClipEncodeOptions(options: ClipEncodeStartOptions): stri
   if (options.format === 'gif' && fps > 15) return 'GIF frame rate must be at most 15 fps'
   if (options.reel && options.format === 'gif') return 'Reel parts must use MP4'
   if (options.forceAudio !== undefined && typeof options.forceAudio !== 'boolean') return 'Invalid forceAudio'
+  const camera = options.camera
+  if (camera !== undefined && (!Array.isArray(camera) || camera.length > MAX_CAMERA_KEYS ||
+    camera.some((k, i) => !validCameraKey(k) || (i > 0 && k.time - camera[i - 1].time < 1e-6)))) return 'Invalid camera shots'
   if (options.voice !== undefined) {
     if (options.format === 'gif') return 'Voice can only be mixed into MP4'
     const voiceError = validateVoiceMix(options.voice)
@@ -348,6 +353,7 @@ export interface BuildClipEncodeFilterGraphInput {
   quality: ClipExportQuality
   format?: ClipExportFormat
   segments: OutputSegment[]
+  camera?: ClipEncodeStartOptions['camera']
   hasAudio: boolean
   /** Present iff there is at least one overlay span (drawings are being burned in). */
   overlayConcatListPath?: string
@@ -478,6 +484,15 @@ export function buildClipEncodeFilterGraph(input: BuildClipEncodeFilterGraphInpu
     filterParts.push(`[1:v]fps=${fmt(fps)},format=rgba[ovl]`)
     filterParts.push(`[${running}][ovl]overlay=0:0:format=auto:eof_action=pass[vov]`)
     running = 'vov'
+  }
+
+  // Move the fully composited picture, including artwork and lenses.
+  if (input.camera?.length) {
+    const filter = cameraFilter(input.camera, input.segments, segmentFrameCountsForBuilder(input.segments, fps))
+    if (filter) {
+      filterParts.push(`[${running}]${filter}[vcamera]`)
+      running = 'vcamera'
+    }
   }
 
   // --- Quality scale, after compositing. ---
@@ -732,6 +747,7 @@ interface EncodeJob {
   quality: ClipExportQuality
   format: ClipExportFormat
   segments: OutputSegment[]
+  camera?: ClipEncodeStartOptions['camera']
   hasAudio: boolean
   forceAudio: boolean
   voice: BuildClipEncodeFilterGraphInput['voice']
@@ -787,6 +803,7 @@ export async function startClipEncodeJob(
     quality: options.quality,
     format: options.format ?? 'mp4',
     segments: options.segments,
+    camera: options.camera,
     hasAudio,
     forceAudio: options.forceAudio === true,
     voice,
@@ -902,6 +919,7 @@ export async function runClipEncodeJob(
     quality: job.quality,
     format: job.format,
     segments: job.segments,
+    camera: job.camera,
     hasAudio: job.hasAudio,
     overlayConcatListPath,
     magnifiers: input.magnifiers,

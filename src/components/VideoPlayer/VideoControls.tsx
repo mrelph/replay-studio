@@ -1,5 +1,6 @@
+import { markMoment } from '@/components/Clips/markMoment'
 import {
-  SkipBack, RotateCcw, ChevronLeft, Play, Pause, ChevronRight,
+  BookmarkPlus, SkipBack, RotateCcw, ChevronLeft, Play, Pause, ChevronRight,
   RotateCw, SkipForward, ChevronsLeft, ChevronsRight, Repeat2,
   Volume2, Volume1, VolumeX, Maximize, Minimize, Snowflake, Gauge, Mic, Radio
 } from 'lucide-react'
@@ -200,6 +201,7 @@ export default function VideoControls() {
 
   // Tooltip key labels, read from the shortcuts store so they can't drift
   // from the actual bindings if they're ever rebound.
+  const markKeyLabel = useShortcutKeyLabel('clip.markMoment')
   const loopKeyLabel = useShortcutKeyLabel('video.toggleLoop')
   const freezeKeyLabel = useShortcutKeyLabel('video.freeze')
   const slowKeyLabel = useShortcutKeyLabel('video.slow')
@@ -260,10 +262,10 @@ export default function VideoControls() {
   }
 
   return (
-    <div className="chrome bg-surface-elevated px-4 py-3 border-t border-border-subtle shadow-sm relative z-50">
+    <div className="studio-transport chrome bg-surface-elevated px-3 py-1.5 border-t border-border-subtle shadow-sm relative z-50">
       {/* Timeline */}
       <div
-        className="relative mb-3 group"
+        className="relative mb-1 group"
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
@@ -321,9 +323,9 @@ export default function VideoControls() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         {/* Left controls - Transport */}
-        <div className="flex items-center gap-0.5 flex-shrink-0">
+        <div className="transport-buttons flex flex-wrap items-center gap-0.5">
           <IconButton onClick={jumpToStart} title={`Jump to Start (${goToStartKeyLabel})`} size="sm">
             <SkipBack className="w-4 h-4" />
           </IconButton>
@@ -383,7 +385,7 @@ export default function VideoControls() {
         </div>
 
         {/* Center - Time display */}
-        <div className="text-sm font-mono text-text-secondary tabular-nums whitespace-nowrap" title={`mm:ss:frames @ ${Number(fps.toFixed(3))} fps`}>
+        <div className="studio-time text-base text-text-secondary tabular-nums whitespace-nowrap" title={`mm:ss:frames @ ${Number(fps.toFixed(3))} fps`}>
           {reverseRate > 0 && (
             <span className="text-accent mr-2" aria-live="polite">&#9664;&#9664; {reverseRate}x</span>
           )}
@@ -394,6 +396,14 @@ export default function VideoControls() {
 
         {/* Right controls - In/Out, Volume, Fullscreen */}
         <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button
+            className="flex items-center gap-1 rounded-md bg-accent-subtle text-accent text-xs font-semibold h-8 px-2 mr-1 hover:ring-1 hover:ring-accent"
+            title={`Mark moment (${markKeyLabel})`}
+            disabled={!duration}
+            onClick={markMoment}
+          >
+            <BookmarkPlus size={15} /> Mark
+          </button>
           {/* Go to In Point */}
           <IconButton
             onClick={goToInPoint}

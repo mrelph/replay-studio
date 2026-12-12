@@ -3,7 +3,7 @@ import { fabric } from '@/lib/fabric'
 export type LineDash = 'solid' | 'dashed'
 
 /** Tools whose drawings can be dashed. The pen's strokes arrive as 'path'. */
-export const DASH_TOOL_TYPES: ReadonlySet<string> = new Set(['pen', 'path', 'line', 'arrow', 'arc-arrow'])
+export const DASH_TOOL_TYPES: ReadonlySet<string> = new Set(['pen', 'path', 'line', 'arrow', 'arc-arrow', 'pass'])
 
 /** Every dashable tool draws its solid stroke with round caps. */
 const SOLID_LINE_CAP = 'round'
@@ -14,7 +14,7 @@ export function dashPattern(strokeWidth: number): [number, number] {
 
 /** The object that carries the stroke: the shaft of an arrow group, else the object itself. */
 export function strokeTarget(object: fabric.Object, toolType: string): fabric.Object {
-  if ((toolType === 'arrow' || toolType === 'arc-arrow') && object instanceof fabric.Group) {
+  if ((toolType === 'arrow' || toolType === 'arc-arrow' || toolType === 'pass') && object instanceof fabric.Group) {
     const items = object.getObjects()
     if (items.length === 2) return items[0]
   }

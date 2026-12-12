@@ -12,7 +12,7 @@ interface ClipState {
   selectedClipId: string | null
 
   /** Adds a clip for [start, end) and returns it, or null if the range is empty. */
-  addClip: (start: number, end: number, name?: string, tags?: string[]) => Clip | null
+  addClip: (start: number, end: number, name?: string, tags?: string[], color?: string) => Clip | null
   updateClip: (id: string, patch: Partial<Omit<Clip, 'id'>>) => void
   removeClip: (id: string) => void
   moveClip: (id: string, toIndex: number) => void
@@ -35,7 +35,7 @@ export const useClipStore = create<ClipState>((set, get) => ({
   clips: [],
   selectedClipId: null,
 
-  addClip: (start, end, name, tags) => {
+  addClip: (start, end, name, tags, color) => {
     const lo = Math.max(0, Math.min(start, end))
     const hi = Math.max(start, end)
     if (hi - lo < MIN_CLIP_SECONDS) return null
@@ -45,7 +45,7 @@ export const useClipStore = create<ClipState>((set, get) => ({
       name: name?.trim() || `Clip ${clips.length + 1}`,
       start: lo,
       end: hi,
-      color: CLIP_COLORS[clips.length % CLIP_COLORS.length],
+      color: color ?? CLIP_COLORS[clips.length % CLIP_COLORS.length],
       tags: normalizeTags(tags ?? []),
       notes: '',
     }

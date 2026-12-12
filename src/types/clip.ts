@@ -64,6 +64,7 @@ export type ClipExportFormat = 'mp4' | 'gif'
  * (`clipEncodeRun`).
  */
 export interface ClipEncodeStartOptions {
+  camera?: import('../utils/camera').CameraKey[]
   /** Absolute path; must be inside the export folder setting (authorized by main). */
   outputPath: string
   /** Absolute path of the source video (resolveVideoPath of the loaded src). */

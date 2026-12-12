@@ -1,3 +1,4 @@
+import { markMoment } from '@/components/Clips/markMoment'
 import { useEffect, useCallback, useRef } from 'react'
 import { useToolStore, PRESET_COLORS, type ToolType } from '@/stores/toolStore'
 import { useVideoStore } from '@/stores/videoStore'
@@ -54,6 +55,7 @@ export const TOOL_ACTION_MAP: Partial<Record<ShortcutAction, ToolType>> = {
   'tool.line': 'line',
   'tool.arrow': 'arrow',
   'tool.arcArrow': 'arc-arrow',
+  'tool.pass': 'pass',
   'tool.rectangle': 'rectangle',
   'tool.circle': 'circle',
   'tool.text': 'text',
@@ -61,6 +63,7 @@ export const TOOL_ACTION_MAP: Partial<Record<ShortcutAction, ToolType>> = {
   'tool.magnifier': 'magnifier',
   'tool.erase': 'erase',
   'tool.ring': 'ring',
+  'tool.badge': 'badge',
   'tool.zone': 'zone',
   'tool.callout': 'callout',
 }
@@ -224,6 +227,14 @@ export function useKeyboardShortcuts() {
         return
 
       // Clips
+      case 'timeline.in':
+      case 'timeline.out':
+      case 'timeline.fit':
+      case 'timeline.reset':
+        if (target.tagName === 'SELECT' || document.querySelector('[role="dialog"]')) return
+        e.preventDefault()
+        window.dispatchEvent(new CustomEvent('timeline-command', { detail: action.split('.')[1] }))
+        return
       case 'clip.add': {
         e.preventDefault()
         const { inPoint: clipIn, outPoint: clipOut } = useVideoStore.getState()
@@ -242,24 +253,10 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      case 'clip.markMoment': {
+      case 'clip.markMoment':
         e.preventDefault()
-        // Read time straight off the <video> element rather than the (possibly
-        // one tick stale) store value, so the clip lands on the exact moment
-        // the key was pressed, including while playing. Doesn't pause or seek.
-        const { videoElement: el, currentTime: storeTime, duration: videoDuration } = useVideoStore.getState()
-        const t = el?.currentTime ?? storeTime
-        const { preRoll, postRoll, stickyTags } = useClipPrefsStore.getState()
-        const start = Math.max(0, t - preRoll)
-        const end = Math.min(videoDuration, t + postRoll)
-        const clip = useClipStore.getState().addClip(start, end, undefined, stickyTags)
-        if (!clip) {
-          toast('error', 'Clip range is too short')
-          return
-        }
-        toast('success', `${clip.name} marked (−${preRoll}s / +${postRoll}s)`)
+        markMoment()
         return
-      }
 
       case 'video.freeze': {
         e.preventDefault()

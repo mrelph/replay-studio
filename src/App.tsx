@@ -1,5 +1,7 @@
+import CameraPanel from './components/CameraPanel'
+import { useCameraStore } from './stores/cameraStore'
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { Film, FolderOpen, Save, HelpCircle, X, Layers, PenTool, Users, Download, Scissors, Snowflake } from 'lucide-react'
+import { Camera, Scan, Film, FolderOpen, Save, HelpCircle, X, Layers, PenTool, Users, Download, Scissors, Snowflake } from 'lucide-react'
 import VideoPlayer from './components/VideoPlayer/VideoPlayer'
 import DrawingToolbar from './components/Toolbar/DrawingToolbar'
 import DrawingCanvas from './components/Canvas/DrawingCanvas'
@@ -64,7 +66,7 @@ function ThemePicker() {
       }}
       aria-label="Colour theme"
       title="Colour theme"
-      className="!text-xs !py-1 !px-2"
+      className="!text-xs !py-1 !px-2 max-lg:w-20"
     >
       {THEME_OPTIONS.map(({ id, label }) => (
         <option key={id} value={id}>{label}</option>
@@ -87,14 +89,19 @@ function App() {
   const [showExportClips, setShowExportClips] = useState(false)
   /** Tags to start the reel dialog from; null when it's closed. */
   const [reelDialogTags, setReelDialogTags] = useState<string[] | null>(null)
-  const [showLayerPanel, setShowLayerPanel] = useState(true)
-  const [showClipPanel, setShowClipPanel] = useState(true)
+  const [panel, setPanel] = useState<'clips' | 'layers' | 'camera' | null>(null)
+  const [focus, setFocus] = useState(false)
+  const togglePanel = (next: 'clips' | 'layers' | 'camera') => {
+    setPanel(!focus && panel === next ? null : next)
+    setFocus(false)
+  }
   const [dragOver, setDragOver] = useState(false)
 
   const { recentFiles, addRecentFile, removeRecentFile } = useAppStore()
   const { reset: resetVideo, inPoint, outPoint, setInPoint, setOutPoint } = useVideoStore()
   const { annotations, canvas, replaceAnnotations, isRestoring } = useDrawingStore()
   const { clips, setClips } = useClipStore()
+  const hasCamera = useCameraStore(s => s.keys.length > 0)
   const speedRegionCount = useSpeedStore((state) => state.regions.length)
   const voiceClipCount = useVoiceStore((state) => state.clips.length)
   const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(null)
@@ -117,6 +124,7 @@ function App() {
       // A freshly opened video (not a project load) starts with no clips;
       // a project load restores its own clips once it is hydrated below.
       useClipStore.getState().setClips([])
+      useCameraStore.getState().replaceAll([])
       useSpeedStore.getState().replaceAll([])
       stopVoice()
       cancelVoiceRecording()
@@ -214,7 +222,7 @@ function App() {
       }
 
       const voice = await serializeVoice(useVoiceStore.getState().clips)
-      const project = serializeProject(useDrawingStore.getState().annotations, actualVideoPath, inPoint, outPoint, undefined, clips, useSpeedStore.getState().regions, voice.voiceClips, voice.voiceRecordings)
+      const project = serializeProject(useDrawingStore.getState().annotations, actualVideoPath, inPoint, outPoint, undefined, clips, useSpeedStore.getState().regions, voice.voiceClips, voice.voiceRecordings, useCameraStore.getState().keys)
       const json = exportProjectToJSON(project)
 
       const result = await window.electronAPI.writeFile(filePath, json)
@@ -279,6 +287,8 @@ function App() {
           fadeOut: serializedAnn.fadeOut,
           drawIn: serializedAnn.drawIn,
           revealDelay: serializedAnn.revealDelay,
+          sequenceOrder: Number.isSafeInteger(serializedAnn.sequenceOrder) && serializedAnn.sequenceOrder! >= 0 ? serializedAnn.sequenceOrder : undefined,
+          sequencePause: Number.isFinite(serializedAnn.sequencePause) && serializedAnn.sequencePause! >= 0 && serializedAnn.sequencePause! <= 10 ? serializedAnn.sequencePause : undefined,
           dashed: serializedAnn.dashed,
           freezeDuration: serializedAnn.freezeDuration,
           freezeAuto: serializedAnn.freezeAuto,
@@ -339,6 +349,7 @@ function App() {
       setInPoint(project.inPoint ?? null)
       setOutPoint(project.outPoint ?? null)
       setClips(project.clips ?? [])
+      useCameraStore.getState().replaceAll(project.camera ?? [])
       useSpeedStore.getState().replaceAll(project.speedRegions ?? [])
       const voice = restoreVoiceClips(project.voiceClips, project.voiceRecordings)
       stopVoice()
@@ -466,6 +477,12 @@ function App() {
     }
   }, [])
 
+  useEffect(() => {
+    const revealTimeline = () => setFocus(false)
+    window.addEventListener('timeline-command', revealTimeline)
+    return () => window.removeEventListener('timeline-command', revealTimeline)
+  }, [])
+
   // Toggle shortcuts help with ? key
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -501,12 +518,37 @@ function App() {
         </div>
       )}
       {/* Header */}
-      <header className="chrome flex items-center justify-between px-4 py-2 bg-surface-elevated border-b border-border-subtle shadow-sm">
-        <div className="flex items-center gap-2">
-          <Film className="w-4 h-4 text-text-tertiary" />
-          <span className="text-sm text-text-secondary font-medium">Replay Studio</span>
+      <header className="chrome flex items-center justify-between gap-3 px-3 py-1.5 bg-surface-elevated border-b border-border-subtle shadow-sm">
+        <div className="flex items-center gap-2 min-w-0">
+          <Film className="w-5 h-5 text-accent shrink-0" />
+          <span className="text-sm font-semibold text-text-primary whitespace-nowrap max-lg:hidden">Replay Studio</span>
+          {videoSrc && (
+            <span className="ml-2 truncate text-xs text-text-secondary max-lg:hidden">
+              {decodeURIComponent(videoSrc.slice(videoSrc.lastIndexOf('/') + 1)).split(/[\\/]/).pop()}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-1.5">
+        {videoSrc && (
+          <nav aria-label="Workspace" className="flex items-center rounded-lg bg-surface-sunken p-1 gap-1">
+            <Button size="sm" variant={!focus && panel === 'clips' ? 'primary' : 'ghost'}
+              aria-pressed={!focus && panel === 'clips'} onClick={() => togglePanel('clips')}>
+              <Scissors size={15} /> Clips {clips.length || ''}
+            </Button>
+            <Button size="sm" variant={!focus && panel === 'layers' ? 'primary' : 'ghost'}
+              aria-pressed={!focus && panel === 'layers'} onClick={() => togglePanel('layers')}>
+              <Layers size={15} /> Layers
+            </Button>
+            <Button size="sm" variant={!focus && panel === 'camera' ? 'primary' : 'ghost'}
+              aria-label="Camera" title="Camera" aria-pressed={!focus && panel === 'camera'} onClick={() => togglePanel('camera')}>
+              <Camera size={15} /><span className="max-lg:hidden">Camera</span>
+            </Button>
+            <Button size="sm" variant={focus ? 'primary' : 'ghost'}
+              aria-pressed={focus} onClick={() => setFocus(!focus)}>
+              <Scan size={15} /> {focus ? 'Exit focus' : 'Focus'}
+            </Button>
+          </nav>
+        )}
+        <div className="flex items-center gap-1.5 shrink-0">
           {/* Project save/load */}
           <IconButton
             onClick={handleLoadProject}
@@ -514,7 +556,7 @@ function App() {
           >
             <FolderOpen className="w-4 h-4" />
           </IconButton>
-          {hasProjectContent({ annotations: annotations.length, speedRegions: speedRegionCount, clips: clips.length, voiceClips: voiceClipCount }) && (
+          {(hasCamera || hasProjectContent({ annotations: annotations.length, speedRegions: speedRegionCount, clips: clips.length, voiceClips: voiceClipCount })) && (
             <IconButton
               onClick={handleSaveProject}
               title="Save Project (Ctrl+S)"
@@ -525,25 +567,9 @@ function App() {
           <div className="w-px h-5 bg-border-subtle mx-0.5" />
           {videoSrc && (
             <>
-              <IconButton
-                onClick={() => setShowLayerPanel(!showLayerPanel)}
-                title="Toggle Layer Panel"
-                className={showLayerPanel ? 'text-accent' : ''}
-              >
-                <Layers className="w-4 h-4" />
-              </IconButton>
-              <IconButton
-                onClick={() => setShowClipPanel(!showClipPanel)}
-                title="Toggle Clips Panel"
-                className={showClipPanel ? 'text-accent' : ''}
-              >
-                <Scissors className="w-4 h-4" />
-              </IconButton>
-              {/* Audience view hidden: not a core use case for now (code kept in AudienceView/). */}
               <Button
                 onClick={() => { finishCalloutEdit(); setShowExport(true) }}
                 size="sm"
-                className="bg-success hover:brightness-90 text-white"
               >
                 Export
               </Button>
@@ -556,7 +582,7 @@ function App() {
           >
             <HelpCircle className="w-4 h-4" />
           </IconButton>
-          <Button onClick={handleOpenFile} size="sm">
+          <Button onClick={handleOpenFile} size="sm" variant={videoSrc ? "secondary" : "primary"}>
             Open Video
           </Button>
         </div>
@@ -567,28 +593,36 @@ function App() {
         {videoSrc ? (
           <>
             <div className="flex-1 flex min-h-0 relative">
-              <div className="flex-1 flex flex-col min-h-0">
+              <DrawingToolbar />
+              <div className="flex-1 flex flex-col min-h-0 min-w-0">
                 <div className="video-container flex-1 flex flex-col min-h-0 relative">
-                  <VideoPlayer key={`player:${videoKey}`} src={videoSrc} onVideoRef={handleVideoRef} />
-                  {videoElement && isCurrentVideoReady && (
-                    <DrawingCanvas key={`canvas:${videoKey}`} videoElement={videoElement} />
-                  )}
+                  <VideoPlayer key={`player:${videoKey}`} src={videoSrc} onVideoRef={handleVideoRef}>
+                    {videoElement && isCurrentVideoReady && (
+                      <DrawingCanvas videoElement={videoElement} />
+                    )}
+                  </VideoPlayer>
                 </div>
               </div>
-              <div className="relative flex-shrink-0 flex flex-col min-h-0">
+              <aside aria-label="Clip inspector" className={!focus && panel === 'clips' ? 'editor-inspector' : 'hidden'}>
                 <ClipPanel
-                  isOpen={showClipPanel}
-                  onToggle={() => setShowClipPanel(!showClipPanel)}
+                  key={videoKey}
+                  videoSrc={videoSrc}
+                  isOpen
+                  onToggle={() => setPanel(null)}
                   onExportClips={() => { finishCalloutEdit(); setShowExportClips(true) }}
                   onExportReel={(tags) => { finishCalloutEdit(); setReelDialogTags(tags) }}
                 />
-              </div>
-              <div className="relative flex-shrink-0 flex flex-col min-h-0">
-                <LayerPanel isOpen={showLayerPanel} onToggle={() => setShowLayerPanel(!showLayerPanel)} />
-              </div>
+              </aside>
+              {!focus && panel === 'camera' && <aside className="editor-inspector">
+                <CameraPanel key={videoKey} close={() => setPanel(null)} />
+              </aside>}
+              <aside aria-label="Layer inspector" className={!focus && panel === 'layers' ? 'editor-inspector' : 'hidden'}>
+                <LayerPanel isOpen onToggle={() => setPanel(null)} />
+              </aside>
             </div>
-            <DrawingToolbar />
-            <AnnotationTimeline />
+            <div className={focus ? 'hidden' : 'shrink-0 max-h-[42vh] overflow-y-auto'}>
+              <AnnotationTimeline key={videoKey} />
+            </div>
           </>
         ) : (
             <div className="flex-1 flex items-center justify-center">

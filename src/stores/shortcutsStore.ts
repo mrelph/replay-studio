@@ -13,8 +13,10 @@ export type ShortcutAction =
   | 'tool.spotlight'
   | 'tool.magnifier'
   | 'tool.arcArrow'
+  | 'tool.pass'
   | 'tool.erase'
   | 'tool.ring'
+  | 'tool.badge'
   | 'tool.zone'
   | 'tool.callout'
   | 'tool.toggleDash'
@@ -46,6 +48,10 @@ export type ShortcutAction =
   | 'trim.outBackward'
   | 'trim.outForward'
   // Clips
+  | 'timeline.in'
+  | 'timeline.out'
+  | 'timeline.fit'
+  | 'timeline.reset'
   | 'clip.add'
   | 'clip.markMoment'
   // Editing
@@ -92,8 +98,10 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
   { action: 'tool.spotlight', label: 'Spotlight tool', category: 'Tools', binding: { key: 's' } },
   { action: 'tool.magnifier', label: 'Magnifier tool', category: 'Tools', binding: { key: 'm', shift: true } },
   { action: 'tool.arcArrow', label: 'Arc arrow tool', category: 'Tools', binding: { key: 'a', shift: true } },
+  { action: 'tool.pass', label: 'Passing lane tool', category: 'Tools', binding: { key: 'p', shift: true } },
   { action: 'tool.erase', label: 'Eraser tool', category: 'Tools', binding: { key: 'e' } },
   { action: 'tool.ring', label: 'Player ring tool', category: 'Tools', binding: { key: 'g' } },
+  { action: 'tool.badge', label: 'Player number tool', category: 'Tools', binding: { key: 'b', shift: true } },
   { action: 'tool.zone', label: 'Zone tool', category: 'Tools', binding: { key: 'z' } },
   { action: 'tool.callout', label: 'Callout tool', category: 'Tools', binding: { key: 't', shift: true } },
   { action: 'tool.toggleDash', label: 'Solid / dashed lines', category: 'Tools', binding: { key: 'd' } },
@@ -124,6 +132,10 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
   { action: 'trim.inForward', label: 'Nudge In 1 frame later (selected clip, else In point)', category: 'In/Out Points', binding: { key: 'arrowright', alt: true } },
   { action: 'trim.outBackward', label: 'Nudge Out 1 frame earlier (selected clip, else Out point)', category: 'In/Out Points', binding: { key: 'arrowleft', alt: true, shift: true } },
   { action: 'trim.outForward', label: 'Nudge Out 1 frame later (selected clip, else Out point)', category: 'In/Out Points', binding: { key: 'arrowright', alt: true, shift: true } },
+  { action: 'timeline.in', label: 'Zoom timeline in', category: 'Editing', binding: { key: '=' } },
+  { action: 'timeline.out', label: 'Zoom timeline out', category: 'Editing', binding: { key: '-' } },
+  { action: 'timeline.fit', label: 'Fit selected clip', category: 'Editing', binding: { key: 'q' } },
+  { action: 'timeline.reset', label: 'Show full timeline', category: 'Editing', binding: { key: '0' } },
   { action: 'clip.add', label: 'Add clip from In/Out', category: 'Clips', binding: { key: 'c', shift: true } },
   { action: 'clip.markMoment', label: 'Mark moment (clip around playhead)', category: 'Clips', binding: { key: 'x' } },
   // Editing

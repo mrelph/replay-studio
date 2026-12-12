@@ -13,6 +13,8 @@ exactly. If you change a default binding in that file, update this doc too.
 |----------|------|
 | `V` | Select tool |
 | `P` | Pen (freehand) |
+| `Shift+P` | Passing Lane |
+| `Shift+B` | Player Number |
 | `Shift+L` | Line tool |
 | `A` | Arrow tool |
 | `R` | Rectangle tool |
@@ -73,7 +75,12 @@ Upgrading from v1.2 or earlier: the old `J`/`L` skip bindings move to
 
 | Shortcut | Action |
 |----------|--------|
+| `Shift+G` / `Shift+S` | Mark Goal / Shot with Clips open |
+| `Shift+E` / `Shift+U` | Mark Zone entry / Turnover with Clips open |
 | `Shift+C` | Add clip from In/Out |
+| `=` / `-` | Zoom the editing timeline in / out around the playhead |
+| `Q` | Fit the selected clip in the timeline |
+| `0` | Restore the full timeline |
 | `X` | Mark moment: clip around the playhead (see the Clips panel's "Mark: −Ns / +Ns" setting) |
 
 `X` clips `[playhead − pre-roll, playhead + post-roll]` (defaults 8s/4s, adjustable

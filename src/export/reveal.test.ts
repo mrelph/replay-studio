@@ -2,6 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { fabric } from '@/lib/fabric'
 import { applyReveal, stripReveal, strokeLength, revealKind } from './reveal'
 import { buildRing } from '@/components/Canvas/tools/ringTool'
+import { buildZone } from '@/components/Canvas/tools/zoneTool'
+import { buildBadge } from '@/components/Canvas/tools/badgeTool'
+import { buildDirection } from '@/components/Canvas/tools/directionTool'
+import { GRAPHICS_PRESETS } from '@/utils/graphicsPresets'
+import { badgeParts } from '@/utils/badgeGeometry'
+import { deserializeFabricObject, serializeFabricObject } from '@/utils/projectSerializer'
 import { buildCallout } from '@/components/Canvas/tools/calloutTool'
 import { calloutParts } from '@/utils/calloutGeometry'
 import { surfaceParts } from '@/utils/surfaceShape'
@@ -29,7 +35,9 @@ describe('reveal', () => {
     expect(revealKind('arc-arrow')).toBe('arrow')
     expect(revealKind('text')).toBe('none')
     expect(revealKind('ring')).toBe('ring')
-    expect(revealKind('zone')).toBe('none')
+    expect(revealKind('zone')).toBe('zone')
+    expect(revealKind('pass')).toBe('arrow')
+    expect(revealKind('badge')).toBe('badge')
     expect(revealKind('callout')).toBe('callout')
   })
 
@@ -154,13 +162,75 @@ describe('reveal', () => {
       expect(shaft.strokeDashArray).toHaveLength(2)
     })
 
-    it('a zone-shaped group gets no reveal', () => {
-      const group = ring()
-      const { fill, outline } = surfaceParts(group)!
+  })
+  describe('broadcast graphics', () => {
+    const graphics = GRAPHICS_PRESETS.ice
+    const style = { color: graphics.colors[0], strokeWidth: graphics.width, style: graphics.style, graphics }
+    const points = [{ x: 10, y: 20 }, { x: 190, y: 40 }, { x: 210, y: 170 }, { x: 80, y: 120 }]
+
+    it('reveals the polished zone outline before its fill and corner marks', () => {
+      const group = buildZone({ points, ...style })
+      const [fill, outline, corners] = group.getObjects()
+      expect(corners.stroke).toBeTruthy()
       applyReveal(group, 'zone', 0.5)
+      expect(outline.strokeDashArray).toHaveLength(2)
+      expect(fill.opacity).toBe(0)
+      expect(corners.opacity).toBe(0)
+      applyReveal(group, 'zone', 0.925)
+      expect(corners.opacity).toBeCloseTo(0.5)
+      stripReveal(group)
       expect(outline.strokeDashArray).toBeFalsy()
       expect(fill.opacity).toBe(1)
-      expect(outline.visible).toBe(true)
+      expect(corners.opacity).toBe(1)
+    })
+
+    it('round-trips the layered floor ring through project data', () => {
+      const ring = buildRing({ center: points[1], rx: 80, ry: 26, ...style })
+      expect(ring.getObjects()).toHaveLength(3)
+      const rim = ring.getObjects()[2]
+      const data = serializeFabricObject(ring)
+      const rebuilt = deserializeFabricObject(fabric, data) as fabric.Group
+      expect(serializeFabricObject(rebuilt)).toEqual(data)
+      expect(rebuilt.getCenterPoint()).toMatchObject(points[1])
+      applyReveal(ring, 'ring', 0.7)
+      expect(rim.opacity).toBe(0)
+      stripReveal(ring)
+      expect(serializeFabricObject(ring)).toEqual(data)
+    })
+
+    it('keeps a new badge readable after saving and resets reveal opacity', () => {
+      const badge = buildBadge({ at: points[2], number: '08', scale: 1, ...style })
+      const data = serializeFabricObject(badge)
+      const rebuilt = deserializeFabricObject(fabric, data) as fabric.Group
+      const { plate, number } = badgeParts(rebuilt)!
+      expect(number.text).toBe('08')
+      expect(number.fill).toBe('#F5F8FC')
+      expect(plate.fill).toBe('#0B1E2C')
+      expect(rebuilt.getCenterPoint()).toMatchObject(points[2])
+      applyReveal(rebuilt, 'badge', 0.5)
+      expect(plate.opacity).toBeCloseTo(2 / 3)
+      expect(number.opacity).toBeCloseTo(0.375)
+      applyReveal(rebuilt, 'badge', 1)
+      expect(serializeFabricObject(rebuilt)).toEqual(data)
+    })
+
+    it('keeps the arrow tip on the requested point and preserves pass-lane reveal', () => {
+      const [start, end, , control] = points
+      const arc = buildDirection({ start, end, control, tool: 'arc-arrow', ...style })
+      const [shaft, head] = arc.getObjects() as [fabric.Path, fabric.Path]
+      expect(shaft.path?.[1]).toEqual(['Q', expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)])
+      expect(head.path?.[0]).toEqual(['M', end.x, end.y])
+      const pass = buildDirection({ start, end, tool: 'pass', ...style })
+      const [dash, chevron] = pass.getObjects() as [fabric.Line, fabric.Path]
+      const before = [...(dash.strokeDashArray ?? [])]
+      expect(before).toHaveLength(2)
+      expect(chevron.path?.[1]).toEqual(['L', end.x, end.y])
+      applyReveal(pass, 'pass', 0.4, { dashed: true })
+      expect(chevron.visible).toBe(false)
+      expect(dash.strokeDashArray!.length).toBeGreaterThan(2)
+      stripReveal(pass)
+      expect(chevron.visible).toBe(true)
+      expect(dash.strokeDashArray).toEqual(before)
     })
   })
   describe('callout', () => {

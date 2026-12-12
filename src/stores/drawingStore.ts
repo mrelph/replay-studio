@@ -5,7 +5,7 @@ import { prepareRebuiltObject } from '@/utils/calloutGeometry'
 import { useVideoStore } from '@/stores/videoStore'
 import { frameIndexAt, timeForFrame } from '@/utils/frames'
 import { findFreezeCarrierAt, freezeMarkerAnnotation } from '@/utils/freezeFrame'
-import { sequenceFrame } from '@/utils/freezeSequence'
+import { orderSequence, sequenceDrawings, sequenceFrame } from '@/utils/freezeSequence'
 
 export interface Annotation {
   id: string
@@ -18,6 +18,8 @@ export interface Annotation {
   fadeOut?: number
   drawIn?: number
   revealDelay?: number
+  sequenceOrder?: number
+  sequencePause?: number
   dashed?: boolean
   name?: string
   freezeDuration?: number  // seconds to hold video at this annotation's startTime
@@ -43,6 +45,8 @@ interface AnnotationSnapshot {
   fadeOut?: number
   drawIn?: number
   revealDelay?: number
+  sequenceOrder?: number
+  sequencePause?: number
   dashed?: boolean
   name?: string
   freezeDuration?: number
@@ -145,6 +149,8 @@ function snapshotMetadata(annotation: Annotation): AnnotationSnapshot {
     fadeOut: annotation.fadeOut,
     drawIn: annotation.drawIn,
     revealDelay: annotation.revealDelay,
+    sequenceOrder: annotation.sequenceOrder,
+    sequencePause: annotation.sequencePause,
     dashed: annotation.dashed,
     name: annotation.name,
     freezeDuration: annotation.freezeDuration,
@@ -228,8 +234,9 @@ interface DrawingState {
    *  that restores `before` (its content when the edit began). */
   removeEmptiedText: (id: string, everCommitted: boolean, before?: { text: string; styles?: unknown }) => void
   replaceAnnotations: (annotations: Annotation[]) => void
-  updateAnnotation: (id: string, updates: Partial<Annotation>) => void
-  /** Re-sequences each frame: assigns revealDelay in array order; resizes the hold if the carrier is automatic;
+  updateAnnotation: (id: string, updates: Partial<Annotation>, opts?: { history?: boolean }) => void
+  moveSequenceStep: (id: string, offset: -1 | 1) => void
+  /** Re-sequences each frame: assigns revealDelay in sequence order; resizes the hold if the carrier is automatic;
    *  creates an automatic marker when `createFreeze` and the frame has drawings but no carrier;
    *  removes an automatic marker when the frame has no drawings left, unless `removeEmpty` is false (default true).
    *  A frame with no freeze carrier (and no `createFreeze`) gets no delays. Never saves undo state. */
@@ -405,18 +412,43 @@ export const useDrawingStore = create<DrawingState>((set, get) => ({
     }))
   },
 
-  updateAnnotation: (id, updates) => {
-    if (get().isRestoring) return
-    const before = get().annotations.find((a) => a.id === id)
+  updateAnnotation: (id, updates, opts) => {
+    const { annotations, isRestoring, saveState } = get()
+    if (isRestoring) return
+    const before = annotations.find((a) => a.id === id)
+    if (!before) return
+    if (opts?.history) saveState()
     set((state) => ({
       annotations: state.annotations.map((a) =>
         a.id === id ? { ...a, ...updates } : a
       ),
     }))
-    if (before && before.toolType !== 'freeze' && ('drawIn' in updates || 'startTime' in updates)) {
+    const timingChanged = 'startTime' in updates || 'freezeDuration' in updates || 'freezeAuto' in updates
+    const revealChanged = before.toolType !== 'freeze' && ('drawIn' in updates || 'fadeIn' in updates || 'sequencePause' in updates)
+    if (timingChanged || revealChanged) {
       // Timeline drags land here on every mousemove; never delete a marker mid-drag.
       get().syncFrames([before.startTime, updates.startTime ?? before.startTime], { removeEmpty: false })
     }
+  },
+
+  moveSequenceStep: (id, offset) => {
+    const { annotations, isRestoring, saveState, syncFrames } = get()
+    if (isRestoring) return
+    const drawing = annotations.find((annotation) => annotation.id === id)
+    if (!drawing || drawing.toolType === 'freeze') return
+    const { fps } = useVideoStore.getState()
+    const steps = orderSequence(sequenceDrawings(annotations, drawing.startTime, fps))
+    const index = steps.findIndex((step) => step.id === id)
+    const destination = index + offset
+    if (destination < 0 || destination >= steps.length) return
+    ;[steps[index], steps[destination]] = [steps[destination], steps[index]]
+    const positions = new Map(steps.map((step, position) => [step.id, position]))
+    saveState()
+    set({ annotations: annotations.map((annotation) => {
+      const sequenceOrder = positions.get(annotation.id)
+      return sequenceOrder === undefined ? annotation : { ...annotation, sequenceOrder }
+    }) })
+    syncFrames([drawing.startTime])
   },
 
   syncFrames: (times, opts) => {
@@ -434,7 +466,7 @@ export const useDrawingStore = create<DrawingState>((set, get) => ({
       if (seen.has(frame)) continue
       seen.add(frame)
 
-      const drawings = annotations.filter((a) => a.toolType !== 'freeze' && frameIndexAt(a.startTime, fps) === frame)
+      const drawings = sequenceDrawings(annotations, time, fps)
       const carrier = findFreezeCarrierAt(annotations, time, fps)
 
       if (drawings.length === 0) {
