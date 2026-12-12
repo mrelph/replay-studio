@@ -8,7 +8,7 @@ import { useVoiceStore } from '@/stores/voiceStore'
 import { findFreezeCarrierAt } from '@/utils/freezeFrame'
 import { formatTimecode, frameIndexAt, timeForFrame } from '@/utils/frames'
 import { MAX_SEQUENCE_PAUSE, orderSequence, sequenceDrawings, sequenceFrame, sequencePauseSeconds, sequenceStepSeconds } from '@/utils/freezeSequence'
-import { frozenVoiceAt, voiceHoldSeconds } from '@/utils/voiceClips'
+import { frozenVoicesAt, voiceHoldEnd } from '@/utils/voiceClips'
 import { takeRunning } from '@/voice/takeRecording'
 import { annotationLabel } from './annotationLabel'
 
@@ -48,13 +48,13 @@ export default function TeachingSequence({ time }: { time: number }) {
   const update = useDrawingStore((state) => state.updateAnnotation)
   const fps = useVideoStore((state) => state.fps)
   const autoHold = useVideoStore((state) => state.autoHold)
-  const voice = useVoiceStore((state) => frozenVoiceAt(state.clips, time, fps))
+  const voiceClips = useVoiceStore((state) => state.clips)
   const pendingCleanup = useRef<(() => void) | null>(null)
   const steps = useMemo(() => orderSequence(sequenceDrawings(annotations, time, fps)), [annotations, time, fps])
   const sequence = useMemo(() => sequenceFrame(steps), [steps])
   const carrier = findFreezeCarrierAt(annotations, time, fps)
   const needsFreeze = !(carrier?.freezeDuration && carrier.freezeDuration > 0)
-  const hold = Math.max(carrier?.freezeDuration ?? 0, voice ? voiceHoldSeconds(voice) : 0)
+  const hold = Math.max(carrier?.freezeDuration ?? 0, ...frozenVoicesAt(voiceClips, time, fps).map(voiceHoldEnd))
   const chartDuration = Math.max(hold, sequence.end)
   const active = autoHold?.endedAt === null && frameIndexAt(autoHold.time, fps) === frameIndexAt(time, fps)
   const [elapsed, setElapsed] = useState(0)

@@ -688,6 +688,18 @@ describe('take recordings in the project file (1.6)', () => {
     expect(restored.clips.find((c) => c.id === 'f1')?.take?.hold).toBe(2)
   })
 
+  it('round-trips replacement audio and timing under the original take group', async () => {
+    const replacement = {
+      ...pieces[1], frozen: true,
+      take: { id: 'T', recordingId: 'replacement', offset: 0, hold: 2, holdOffset: 1 },
+    }
+    const audio = new Map(store).set('replacement', new Blob([bytesR], { type: mime }))
+    const { loaded } = await saveAndLoad([pieces[0], replacement, pieces[2]], (key) => audio.get(key))
+    const restored = restoreVoiceClips(loaded.voiceClips, loaded.voiceRecordings)
+    expect(restored.clips).toEqual([pieces[0], replacement, pieces[2]])
+    expect(await readBytes(restored.audio.get('replacement') as Blob)).toEqual(Array.from(bytesR))
+  })
+
   it('writes two takes as two recordings, each piece restored with its own take\'s audio', async () => {
     const bytesU = Uint8Array.from([4, 5, 6, 7])
     const two = new Map(store).set('U', new Blob([bytesU], { type: mime }))

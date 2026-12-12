@@ -1,3 +1,5 @@
+import { ProjectFiles, adjacentVideo, collectProject, isProject, replaceFile } from './projectFiles'
+import { MediaPreviewJobs } from './mediaPreview'
 import { app, BrowserWindow, ipcMain, dialog, Menu, protocol, screen, shell, systemPreferences, type WebContents } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import path from 'path'
@@ -241,10 +243,14 @@ function textResponse(status: number, message: string, extraHeaders: Record<stri
  * `net.fetch(file://)` range behaviour.
  */
 async function handleLocalVideoRequest(request: GlobalRequest): Promise<GlobalResponse> {
-  const previewId = request.url.startsWith(REEL_PREVIEW_URL_BASE)
-    ? request.url.slice(REEL_PREVIEW_URL_BASE.length)
+  const proxyBase = 'local-video://playback-proxy/'
+  const proxy = request.url.startsWith(proxyBase)
+  const base = proxy ? proxyBase : REEL_PREVIEW_URL_BASE
+  const previewPath = (id: string) => proxy ? mediaJobs.getProxyPath(id) : getReelPreviewPath(id)
+  const previewId = request.url.startsWith(base)
+    ? request.url.slice(base.length)
     : null
-  const requestedPath = previewId === null ? pathFromLocalVideoUrl(request.url) : getReelPreviewPath(previewId)
+  const requestedPath = previewId === null ? pathFromLocalVideoUrl(request.url) : previewPath(previewId)
   if (previewId !== null && !requestedPath) return textResponse(404, 'Preview not found')
   if (!requestedPath) return textResponse(400, 'Bad local-video request')
 
@@ -252,7 +258,7 @@ async function handleLocalVideoRequest(request: GlobalRequest): Promise<GlobalRe
   if (!real) return textResponse(404, 'Not found')
   const allowed = previewId === null
     ? registeredVideoPaths.has(real)
-    : getReelPreviewPath(previewId) === requestedPath
+    : previewPath(previewId) === requestedPath
   if (!allowed) return textResponse(403, 'Forbidden')
 
   let size: number
@@ -359,6 +365,8 @@ function showUserGuide() {
 ipcMain.on('help:guide', event => {
   if (isFromProjectEditor(event)) showUserGuide()
 })
+const projects = new ProjectFiles(app.getPath('userData'))
+const mediaJobs = new MediaPreviewJobs(app.getPath('temp'))
 const recoveryDraft = new RecoveryDraft(app.getPath('userData'))
 
 let projectDirty = false
@@ -487,6 +495,11 @@ function createWindow() {
   hardenWebContents(mainWindow.webContents)
 
   const window = mainWindow
+  const owner = window.webContents.id
+  const stopPreviews = () => { void mediaJobs.cancelOwner(owner) }
+  window.webContents.on('render-process-gone', stopPreviews)
+  window.webContents.on('did-navigate', stopPreviews)
+  window.on('closed', stopPreviews)
   window.on('close', (event) => {
     if (deferDirtyProjectAction(() => window.close())) event.preventDefault()
   })
@@ -551,6 +564,9 @@ function createWindow() {
             mainWindow?.webContents.send('load-project')
           },
         },
+        { type: 'separator' },
+        { label: 'Open Previous Version…', click: () => mainWindow?.webContents.send('project:action', 'previous') },
+        { label: 'Collect Project and Video…', click: () => mainWindow?.webContents.send('project:action', 'collect') },
         { type: 'separator' },
         { role: 'quit' },
       ],
@@ -618,6 +634,8 @@ function createWindow() {
     },
   ]
 
+  // macOS uses the first item as the application menu. Keep File visible.
+  if (process.platform === 'darwin') template.unshift({ role: 'appMenu' })
   const menu = Menu.buildFromTemplate(template)
   Menu.setApplicationMenu(menu)
 
@@ -761,7 +779,10 @@ ipcMain.handle('file:write', async (_, filePath: string, content: string) => {
     return { success: false, error: 'Write denied: content must be a string' }
   }
   try {
-    await fsp.writeFile(target, content, 'utf-8')
+    if (dialogApprovedWritePaths.has(target) && isProject(content)) {
+      await projects.save(target, content)
+      dialogApprovedReadPaths.add(target)
+    } else await replaceFile(target, content)
     return { success: true }
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : 'Write failed' }
@@ -779,6 +800,90 @@ ipcMain.handle('file:read', async (_, filePath: string) => {
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : 'Read failed' }
   }
+})
+
+ipcMain.handle('project:recent', event => isFromProjectEditor(event) ? projects.recent() : [])
+ipcMain.handle('project:history', async (event, file: string, remove: boolean) => {
+  if (!isFromProjectEditor(event) || typeof file !== 'string') return null
+  if (remove) { await projects.remember(file, true); return null }
+  const real = await canonicalize(file)
+  if (!real || !dialogApprovedReadPaths.has(real)) return null
+  await projects.remember(real)
+  return real
+})
+
+ipcMain.handle('project:openRecent', async (event, file: string) => {
+  if (!isFromProjectEditor(event) || !(await projects.recent()).includes(file)) return false
+  if (await canonicalize(file) !== file) return false
+  dialogApprovedReadPaths.add(file)
+  return true
+})
+
+ipcMain.handle('project:previous', async (event, file: string) => {
+  const real = await canonicalize(file)
+  if (!isFromProjectEditor(event) || !real || !dialogApprovedReadPaths.has(real)) return null
+  return projects.previous(real)
+})
+
+ipcMain.handle('project:collect', async (event, source: string, content: string) => {
+  const real = await canonicalize(source)
+  if (!isFromProjectEditor(event) || !real || !registeredVideoPaths.has(real) || !isProject(content)) {
+    throw new Error('Choose an open project and registered source video.')
+  }
+  const size = (await fsp.stat(real)).size / 1024 ** 3
+  const result = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Collect project and original video', buttonLabel: 'Copy into new folder',
+    message: 'Choose where to save the project and a copy of the original video (' + size.toFixed(2) + ' GB).',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  if (result.canceled) return null
+  const file = await collectProject(result.filePaths[0], real, content)
+  const approved = await canonicalize(file)
+  if (approved) dialogApprovedReadPaths.add(approved)
+  shell.showItemInFolder(file)
+  return approved || file
+})
+
+ipcMain.handle('project:locate', async (event, file: string | null, stored: string, duration: number) => {
+  if (!isFromProjectEditor(event) || typeof stored !== 'string') return null
+  const real = file && await canonicalize(file)
+  if (real && !dialogApprovedReadPaths.has(real)) return null
+  const beside = real && adjacentVideo(real, stored)
+  const valid = async (candidate: string) => {
+    if (!(await registerVideoPath(candidate)).success) return false
+    const probe = await probeVideo(candidate, getFfmpegBinaryPath())
+    return !('error' in probe) && !(duration > 0 && Math.abs(probe.duration - duration) > 0.5)
+  }
+  if (beside && await valid(beside)) return beside
+  let message = 'Locate the original video for this project.'
+  while (true) {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: message, message: message + ' ' + stored, buttonLabel: 'Relink video',
+      filters: [{ name: 'Video', extensions: Array.from(VIDEO_EXTENSIONS).map(ext => ext.slice(1)) }],
+      properties: ['openFile'],
+    })
+    if (result.canceled) return null
+    if (await valid(result.filePaths[0])) return result.filePaths[0]
+    message = 'Video unreadable or duration differs. Choose the matching recording.'
+  }
+})
+
+for (const channel of ['video:waveform', 'video:createProxy']) {
+  ipcMain.handle(channel, async (event, file: string, id: string) => {
+    const owner = event.sender.id
+    if (!isFromProjectEditor(event) || typeof id !== 'string' || !id || id.length > 100) return { error: 'Invalid preview request' }
+    const real = await canonicalize(file)
+    if (!real || !registeredVideoPaths.has(real) || event.sender.isDestroyed()) return { error: 'Open the source video first' }
+    return channel === 'video:waveform'
+      ? mediaJobs.waveform(real, getFfmpegBinaryPath(), owner, id)
+      : mediaJobs.proxy(real, getFfmpegBinaryPath(), owner, id)
+  })
+}
+ipcMain.handle('video:cancelPreview', (event, id: string) => {
+  if (isFromProjectEditor(event)) return mediaJobs.cancel(event.sender.id, id)
+})
+ipcMain.handle('video:releaseProxy', (event, id: string) => {
+  if (isFromProjectEditor(event)) return mediaJobs.releaseProxy(event.sender.id, id)
 })
 
 // FFmpeg export handlers
@@ -1225,6 +1330,7 @@ app.on('before-quit', (event) => {
     event.preventDefault()
     return
   }
+  void mediaJobs.dispose().catch(error => console.warn('Preview cleanup failed', error))
   void cancelAllClipEncodeJobs()
   void cancelAllReelJobs()
   updaterController.stop()

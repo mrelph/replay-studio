@@ -249,6 +249,7 @@ export default function ExportClipsDialog({ onClose, videoSrc }: ExportClipsDial
           speedRegions,
           voiceClips: useVoiceStore.getState().clips,
           voiceDuck: useVoiceStore.getState().duck,
+          audioMix: useVoiceStore.getState().mixLevels,
           includeDrawings: burnIn,
           quality,
           outputPath,

@@ -106,6 +106,7 @@ export default function ExportDialog({ onClose, videoSrc }: ExportDialogProps) {
         speedRegions: useSpeedStore.getState().regions,
         voiceClips: useVoiceStore.getState().clips,
         voiceDuck: useVoiceStore.getState().duck,
+        audioMix: useVoiceStore.getState().mixLevels,
         includeDrawings: settings.includeAnnotations && annotations.length > 0,
         sourcePath: inputPath,
         outputPath: savePath,

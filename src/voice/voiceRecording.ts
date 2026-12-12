@@ -9,6 +9,7 @@ import { MAX_VOICE_SECONDS, MIN_VOICE_SECONDS, newVoiceClipId } from '@/utils/vo
 import { frameIndexAt, timeForFrame } from '@/utils/frames'
 import { useShortcutsStore, bindingToString } from '@/stores/shortcutsStore'
 import { startVoiceRecorder, type VoiceRecorder } from './recorder'
+import { microphoneConstraints, monitorMicrophone, useMicrophone } from './microphone'
 
 interface RecordingState {
   startedAt: number
@@ -25,13 +26,18 @@ const MAC_MICROPHONE_OFF = 'Microphone access is off. Allow Replay Studio in Sys
 export const useVoiceRecording = create<{ recording: RecordingState | null; pending: number }>(() => ({ recording: null, pending: 0 }))
 
 type RecorderFactory = (onEnded: () => void) => Promise<VoiceRecorder>
-let recorderFactory: RecorderFactory = (onEnded) => startVoiceRecorder({ onEnded })
+export const startConfiguredVoiceRecorder: RecorderFactory = (onEnded) => startVoiceRecorder({
+  onEnded,
+  constraints: microphoneConstraints(),
+  monitor: monitorMicrophone,
+})
+let recorderFactory = startConfiguredVoiceRecorder
 
 export type VoiceRecordingSource = 'key' | 'button'
 
 /** Test seam: replaces the microphone recorder; null restores it. */
 export function setVoiceRecorderFactory(factory: RecorderFactory | null): void {
-  recorderFactory = factory ?? ((onEnded) => startVoiceRecorder({ onEnded }))
+  recorderFactory = factory ?? startConfiguredVoiceRecorder
 }
 
 let active: VoiceRecorder | null = null
@@ -153,7 +159,7 @@ function attach(video: HTMLVideoElement, frozen: boolean, startTime: number) {
 /** The refusals a voice recording and a take share: true when one may start now. */
 export function canStartRecording(): boolean {
   const { videoElement, reverseRate, shuttleBaseRate, slowRecording, playbackRate } = useVideoStore.getState()
-  if (!videoElement || reverseRate > 0 || shuttleBaseRate !== null || slowRecording || useAppStore.getState().exportRunning) return false
+  if (!videoElement || reverseRate > 0 || shuttleBaseRate !== null || slowRecording || useAppStore.getState().exportRunning || useMicrophone.getState().sampling) return false
   if (playbackRate !== 1) {
     toast('info', 'Set the speed to 1x to record')
     return false

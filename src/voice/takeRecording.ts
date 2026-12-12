@@ -11,6 +11,7 @@ import { canStartRecording, frozenStartTime, inAutoHold, openMicrophone, setTake
 import { decodeTakeAudio, startTakeRecorder, type TakeRecorder } from './takeAudio'
 import { buildTakePieces, playOutSeconds, type TakeStop } from './takePieces'
 import { effectiveHolds, holdsSkippedOnPlay, stopVoice, type EffectiveHold } from './voicePlayback'
+import { microphoneConstraints, monitorMicrophone } from './microphone'
 import type { Annotation } from '@/stores/drawingStore'
 import type { VoiceClip } from '@/types/voice'
 
@@ -32,7 +33,11 @@ const END_MESSAGES: Record<Exclude<TakeEndReason, 'user' | 'microphone'>, string
 export const useTakeRecording = create<{ take: { startedAt: number } | null; finalizing: boolean }>(() => ({ take: null, finalizing: false }))
 
 type TakeRecorderFactory = (onEnded: () => void) => Promise<TakeRecorder>
-const defaultFactory: TakeRecorderFactory = (onEnded) => startTakeRecorder({ onEnded })
+const defaultFactory: TakeRecorderFactory = (onEnded) => startTakeRecorder({
+  onEnded,
+  constraints: microphoneConstraints(),
+  monitor: monitorMicrophone,
+})
 let recorderFactory = defaultFactory
 
 /** Test seam: replaces the take's microphone recorder; null restores it. */

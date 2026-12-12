@@ -1,3 +1,4 @@
+import { useGraphicsStore } from '@/stores/graphicsStore'
 import { useCameraStore } from '@/stores/cameraStore'
 import { cameraRange } from '@/utils/camera'
 import type { Annotation } from '@/stores/drawingStore'
@@ -38,6 +39,8 @@ export async function saveEditableCopy(opts: SaveEditableCopyOptions): Promise<C
   if (!cleanResult.success) return { success: false, error: cleanResult.error || 'Editable copy export failed' }
 
   const project = buildEditableProject(clip, annotations, cleanPath, baseName)
+  const graphics = useGraphicsStore.getState()
+  if (graphics.configured) project.graphics = graphics.kit
   const shots = cameraRange(useCameraStore.getState().keys, clip.start, clip.end)
   if (shots.length) {
     project.version = '1.7'

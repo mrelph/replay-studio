@@ -42,6 +42,7 @@ export class PlayerTracker {
   private trackers: Map<string, TrackerEntry> = new Map()
   private currentTime: number = 0
   private colorTracker: ColorTracker = new ColorTracker()
+  private detectorStarted = false
   private yoloDetector: YoloDetector = new YoloDetector()
   private autoTracking: Map<string, AutoTrackingState> = new Map()
   private pendingDetection: Promise<Detection[]> | null = null
@@ -49,8 +50,6 @@ export class PlayerTracker {
 
   constructor(canvas: fabric.Canvas) {
     this.canvas = canvas
-    // Load YOLO model in background — silent fallback to ColorTracker if it fails
-    this.yoloDetector.initialize()
   }
 
   /**
@@ -117,6 +116,11 @@ export class PlayerTracker {
     const entry = this.trackers.get(id)
     if (!entry) return false
 
+    // Ordinary editing should never load a detector or allocate its WASM runtime.
+    if (!this.detectorStarted) {
+      this.detectorStarted = true
+      void this.yoloDetector.initialize()
+    }
     const center = this.getGroupCenter(entry)
 
     // Always sample a color template as fallback

@@ -1,3 +1,6 @@
+import { useGraphicsStore } from '@/stores/graphicsStore'
+import { useMicrophone } from '@/voice/microphone'
+import { projectVideoReference, rememberProject } from '@/utils/recentProjects'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDrawingStore } from '@/stores/drawingStore'
 import { useClipStore } from '@/stores/clipStore'
@@ -17,10 +20,14 @@ import { serializeProject, serializeVoice, exportProjectToJSON, importProjectFro
 async function snapshot(path: string | null) {
   if (!path) throw new Error('No video loaded')
   const { inPoint, outPoint } = useVideoStore.getState()
-  const clips = useVoiceStore.getState().clips
+  const { clips, mixLevels, duck } = useVoiceStore.getState()
   const project = serializeProject(useDrawingStore.getState().annotations, path, inPoint, outPoint,
     undefined, useClipStore.getState().clips, useSpeedStore.getState().regions,
     undefined, undefined, useCameraStore.getState().keys, useReelStore.getState().reels)
+  const graphics = useGraphicsStore.getState()
+  if (graphics.configured) project.graphics = graphics.kit
+  project.sourceDuration = useVideoStore.getState().duration || undefined
+  project.audioMix = { ...mixLevels, duck }
   const voice = await serializeVoice(clips)
   if (voice.voiceClips.length !== clips.length) throw new Error('Missing narration')
   project.voiceClips = voice.voiceClips
@@ -36,6 +43,7 @@ const statusLabel: Record<DraftStatus, string> = {
 export function useProjectDraft() {
   const reelDirty = useRef(false)
   const path = useRef<string | null>(null)
+  const portable = useRef(false)
   const projectPath = useRef<string | null>(null)
   const [status, setStatus] = useState<DraftStatus>('clean')
   const [draft] = useState(() => new ProjectDraft({
@@ -47,8 +55,9 @@ export function useProjectDraft() {
       if (next !== 'clean') window.electronAPI?.setProjectDirty(true)
     },
   }))
+  const saving = useRef(false)
   const syncGuard = useCallback(() => {
-    window.electronAPI?.setProjectDirty(draft.dirty || reelDirty.current || useAppStore.getState().exportRunning ||
+    window.electronAPI?.setProjectDirty(saving.current || useMicrophone.getState().sampling || draft.dirty || reelDirty.current || useAppStore.getState().exportRunning ||
       !!useVoiceRecording.getState().recording || useVoiceRecording.getState().pending > 0 ||
       !!useTakeRecording.getState().take || useTakeRecording.getState().finalizing)
   }, [draft])
@@ -58,7 +67,6 @@ export function useProjectDraft() {
   }, [syncGuard])
   const [recovery, setRecovery] = useState<{ json: string; label: string } | null>(null)
   const startup = useRef(true)
-  const saving = useRef(false)
   const decision = useRef<((answer: 'save' | 'discard' | 'cancel') => void) | null>(null)
   const [asking, setAsking] = useState(false)
   const answer = (choice: 'save' | 'discard' | 'cancel') => {
@@ -96,10 +104,12 @@ export function useProjectDraft() {
       useVideoStore.subscribe((a, b) => { if (a.inPoint !== b.inPoint || a.outPoint !== b.outPoint) edited() }),
       useClipStore.subscribe((a, b) => { if (a.clips !== b.clips) edited() }),
       useSpeedStore.subscribe((a, b) => { if (a.regions !== b.regions) edited() }),
-      useVoiceStore.subscribe((a, b) => { if (a.clips !== b.clips) edited() }),
+      useVoiceStore.subscribe((a, b) => { if (a.clips !== b.clips || a.mixLevels !== b.mixLevels || a.duck !== b.duck) edited() }),
+      useGraphicsStore.subscribe(edited),
       useCameraStore.subscribe((a, b) => { if (a.keys !== b.keys) edited() }),
       useReelStore.subscribe((a, b) => { if (a.reels !== b.reels) edited() }),
       useAppStore.subscribe((a, b) => { if (a.exportRunning !== b.exportRunning) syncGuard() }),
+      useMicrophone.subscribe((a, b) => { if (a.sampling !== b.sampling) syncGuard() }),
       useTakeRecording.subscribe(syncGuard),
       useVoiceRecording.subscribe(syncGuard),
     ]
@@ -119,7 +129,8 @@ export function useProjectDraft() {
   }, [canvas, draft])
 
   const suspend = useCallback(() => { path.current = null }, [])
-  const begin = useCallback((video: string, file: string | null, recovered = false) => {
+  const begin = useCallback((video: string, file: string | null, recovered = false, relative = false) => {
+    portable.current = relative
     path.current = video
     projectPath.current = file
     if (recovered) {
@@ -141,32 +152,52 @@ export function useProjectDraft() {
     }
   }, [draft, syncGuard])
 
-  const save = useCallback(async () => {
+  const [collecting, setCollecting] = useState(false)
+  const persist = useCallback(async (collect: boolean) => {
     if (!window.electronAPI || !path.current || saving.current) return false
     if (reelDirty.current) {
       toast('info', 'Save the reel or discard its changes first')
       return false
     }
-    if (voiceRecordingRunning() || useVoiceRecording.getState().pending > 0 || takeRunning()) {
+    if (useMicrophone.getState().sampling || voiceRecordingRunning() || useVoiceRecording.getState().pending > 0 || takeRunning()) {
       toast('info', 'Finish recording before saving')
       return false
     }
     finishCalloutEdit()
     saving.current = true
     try {
+      if (collect) {
+        setCollecting(true)
+        syncGuard()
+        const file = await window.electronAPI.collectProject(path.current, await snapshot(path.current))
+        if (!file) return false
+        void rememberProject(file, useVideoStore.getState().videoElement)
+        toast('success', 'Portable copy created. You’re still editing the original.')
+        return true
+      }
       const file = await window.electronAPI.saveProject(projectPath.current || 'project.rsproj')
       if (!file) return false
       const revision = draft.revision
-      const result = await window.electronAPI.writeFile(file, await snapshot(path.current))
+      const result = await window.electronAPI.writeFile(file, await snapshot(portable.current ? projectVideoReference(file, path.current) : path.current))
       if (!result.success) throw new Error(result.error)
       projectPath.current = file
+      void rememberProject(file, useVideoStore.getState().videoElement)
       toast('success', 'Project saved')
       return await clear(revision)
     } catch {
-      toast('error', 'Could not save the project. Your edits are still open.')
+      toast('error', collect ? 'Could not collect the project. Check disk space and folder permissions.' : 'Could not save the project. Your edits are still open.')
       return false
-    } finally { saving.current = false }
-  }, [clear, draft])
+    } finally {
+      saving.current = false
+      setCollecting(false)
+      syncGuard()
+    }
+  }, [clear, draft, syncGuard])
+  const save = useCallback(() => persist(false), [persist])
+  const collect = useCallback(() => {
+    if (!path.current) { toast('info', 'Open a video to collect your project'); return }
+    void persist(true)
+  }, [persist])
 
   const leaving = useRef(false)
   const confirmLeave = useCallback(async () => {
@@ -175,7 +206,7 @@ export function useProjectDraft() {
       toast('info', 'Save the reel or discard its changes before leaving')
       return false
     }
-    if (voiceRecordingRunning() || useVoiceRecording.getState().pending > 0 || takeRunning() || useAppStore.getState().exportRunning) {
+    if (useMicrophone.getState().sampling || voiceRecordingRunning() || useVoiceRecording.getState().pending > 0 || takeRunning() || useAppStore.getState().exportRunning) {
       toast('info', 'Finish recording or exporting first')
       return false
     }
@@ -216,6 +247,9 @@ export function useProjectDraft() {
   }
 
   const dialogs = (restore: (json: string) => void) => <>
+    <Modal open={collecting} disableClose title="Collecting project and original video…" onClose={() => {}}>
+      <p role="status" className="px-6 py-4 text-sm text-text-secondary">Large recordings can take several minutes to copy. Keep the source drive connected.</p>
+    </Modal>
     <Modal open={asking} title="Save changes to this project?" onClose={() => answer('cancel')}
       footer={<div className="flex gap-2 justify-end">
         <Button variant="ghost" onClick={() => answer('discard')}>Discard changes</Button>
@@ -236,5 +270,5 @@ export function useProjectDraft() {
       </div>
     </Modal>}
   </>
-  return { save, onReelDirty, confirmLeave, begin, suspend, dialogs, status, label: statusLabel[status] }
+  return { save, collect, onReelDirty, confirmLeave, begin, suspend, dialogs, status, label: statusLabel[status] }
 }

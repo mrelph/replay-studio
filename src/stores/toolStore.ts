@@ -25,6 +25,9 @@ export type ToolType =
   | 'badge'
   | 'zone'
   | 'callout'
+  | 'passing-corridor'
+  | 'defensive-triangle'
+  | 'route-comparison'
 
 interface ToolState {
   currentTool: ToolType

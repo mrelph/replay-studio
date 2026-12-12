@@ -79,5 +79,5 @@ export function calloutParts(object: fabric.Object): { dot: fabric.Object; leade
  * box, so a cached group would clip it.
  */
 export function prepareRebuiltObject(object: fabric.Object, toolType: string): void {
-  if (toolType === 'callout') object.objectCaching = false
+  if (['callout', 'lower-third', 'player-nameplate', 'teaching-caption', 'logo'].includes(toolType)) object.objectCaching = false
 }

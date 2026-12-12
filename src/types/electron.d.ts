@@ -1,3 +1,4 @@
+import type { MediaWaveformResult, PlaybackProxyResult } from './mediaPreview'
 import type {
   VideoProbe,
   ClipEncodeStartOptions,
@@ -128,6 +129,17 @@ export interface ElectronAPI {
   showExportedFile: (filePath: string) => Promise<boolean>
 
   // Project save/load
+  getSourceWaveform: (file: string, id: string) => Promise<MediaWaveformResult>
+  createPlaybackProxy: (file: string, id: string) => Promise<PlaybackProxyResult>
+  cancelMediaPreview: (id: string) => Promise<void>
+  releasePlaybackProxy: (id: string) => Promise<void>
+  recentProjects: () => Promise<string[]>
+  projectHistory: (file: string, remove?: boolean) => Promise<string | null>
+  openRecentProject: (file: string) => Promise<boolean>
+  previousProject: (file: string) => Promise<string | null>
+  collectProject: (source: string, content: string) => Promise<string | null>
+  locateVideo: (file: string | null, stored: string, duration?: number) => Promise<string | null>
+  onProjectAction: (callback: (action: 'previous' | 'collect') => void) => () => void
   saveProject: (defaultName: string) => Promise<string | null>
   loadProject: () => Promise<string | null>
   writeFile: (filePath: string, content: string) => Promise<ExportResult>

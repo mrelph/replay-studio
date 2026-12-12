@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Broadcast, Coaching and Minimal project styles, local team kits and reusable title templates.
+- Editable player nameplates, lower thirds, teaching captions, embedded logos, passing corridors, defensive triangles and paired route comparisons.
+- Spotlight dimming and glow, pulse on reveal, staggered drawings and animated route comparisons in preview and export.
+
+- Narration studio with microphone selection, a level meter, test playback, optional noise reduction and leveling, separate mix controls, and range edits.
+- Source audio waveform, temporary playback proxies, recent projects with thumbnails and missing video relinking.
+- Portable project folders with the original video, atomic project saves and a local previous version.
+- Full-game validation script and pre-release checks on macOS, Windows and Linux.
+
 ### Planned
 - Annotation data import/export (JSON format)
 - Plugin system for custom drawing tools

@@ -16,6 +16,9 @@ const TOOL_ICONS: Record<string, string> = {
   spotlight: 'M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z',
   magnifier: 'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z',
   tracker: 'M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z',
+  'passing-corridor': 'M3 5l18-2v18L3 19zM7 12h10m-3-3 3 3-3 3',
+  'defensive-triangle': 'M12 4l9 16H3z',
+  'route-comparison': 'M5 20c2-7 7-8 14-16m-5 0h5v5M5 20l2-4m2-3 2-3m1-3 1-3',
 }
 
 interface LayerItemProps {
@@ -184,7 +187,7 @@ function AnnotationItem({ annotation, isSelected, onSelect, onDelete }: Annotati
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={iconPath} />
       </svg>
       <span className="text-xs text-text-secondary flex-1 truncate">
-        {annotation.name || annotation.toolType}
+        {annotation.name || annotation.toolType.replace(/-/g, ' ')}
       </span>
       <span className="text-xs text-text-disabled">
         {formatTime(annotation.startTime)}-{formatTime(annotation.endTime)}

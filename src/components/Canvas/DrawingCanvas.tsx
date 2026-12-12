@@ -3,11 +3,13 @@ import { fabric } from '@/lib/fabric'
 import { useToolStore, type ToolType } from '@/stores/toolStore'
 import { useDrawingStore, type Annotation } from '@/stores/drawingStore'
 import { useVideoStore } from '@/stores/videoStore'
+import { videoSourceDimensions } from '@/utils/videoSourceDimensions'
 import { useAudienceStore } from '@/stores/audienceStore'
 import { PlayerTracker } from './tools/PlayerTracker'
 import { getToolDefaults } from '@/utils/annotationDefaults'
 import { STAY_TOOL_TYPES, stayTiming } from '@/utils/stayPreset'
 import { annotationStateAt } from '@/export/annotationTiming'
+import { applyAnnotationMotion, DEFAULT_SPOTLIGHT_LIGHTING } from '@/export/annotationMotion'
 import { stripReveal } from '@/export/reveal'
 import { elapsedFor, useLiveReveal, useSpeedSteps } from '@/hooks/useLiveReveal'
 import { shadowForStyle } from '@/utils/annotationStyle'
@@ -18,6 +20,7 @@ import { badgeTool } from './tools/badgeTool'
 import { createDirectionTool } from './tools/directionTool'
 import { zoneTool } from './tools/zoneTool'
 import { calloutTool } from './tools/calloutTool'
+import { createTacticalTool } from './tools/tacticalTool'
 import { liveToolContext as toolContext } from './tools/toolContext'
 import { abandonGesture, abandonKeepsWork, type AbandonReason } from './tools/abandon'
 import { beginCalloutEdit, cancelCalloutEdit, editingCalloutObject, finishCalloutEdit, isCalloutEditing } from './tools/calloutEdit'
@@ -26,7 +29,10 @@ import { clearLaneSelectionOnCanvasSelect } from './canvasSelection'
 import { applyDash, dashPattern, strokeTarget, DASH_TOOL_TYPES } from '@/utils/lineDash'
 
 /** Tools whose pointer-down starts a new drawing, which stops the video on that frame. */
-const DRAW_FRAME_TOOLS = new Set(['pen', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'spotlight', 'magnifier', 'ring', 'zone', 'badge', 'pass', 'callout'])
+const DRAW_FRAME_TOOLS = new Set([
+  'pen', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'spotlight', 'magnifier', 'ring', 'zone', 'badge', 'pass', 'callout',
+  'passing-corridor', 'defensive-triangle', 'route-comparison',
+])
 
 /** Tools built as modules (see tools/types.ts); the mouse handlers delegate to them before the built-in switch. */
 const NEW_TOOLS: Partial<Record<ToolType, CanvasTool>> = {
@@ -37,12 +43,21 @@ const NEW_TOOLS: Partial<Record<ToolType, CanvasTool>> = {
   ring: ringTool,
   zone: zoneTool,
   callout: calloutTool,
+  'passing-corridor': createTacticalTool('passing-corridor'),
+  'defensive-triangle': createTacticalTool('defensive-triangle'),
+  'route-comparison': createTacticalTool('route-comparison'),
+}
+
+const TACTICAL_HINTS: Partial<Record<ToolType, string>> = {
+  'passing-corridor': 'Drag from the passer toward the receiver.',
+  'defensive-triangle': 'Drag from the midpoint of the base toward the lead defender.',
+  'route-comparison': 'Drag the actual route, then drag the recommended route.',
 }
 
 /** Abandons any module tool's gesture in progress (its preview objects go with it). */
-function cancelBusyTools(canvas: fabric.Canvas) {
+function cancelBusyTools(canvas: fabric.Canvas, setHint: ToolContext['setHint']) {
   Object.values(NEW_TOOLS).forEach((tool) => {
-    if (tool) abandonGesture(tool, toolContext(canvas, () => {}), 'dispose', true)
+    if (tool) abandonGesture(tool, toolContext(canvas, () => {}, setHint), 'dispose', true)
   })
 }
 
@@ -58,6 +73,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const fabricRef = useRef<fabric.Canvas | null>(null)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0, offsetX: 0, offsetY: 0 })
+  const [toolHint, setToolHint] = useState<string | null>(null)
 
   // Tool instances
   const playerTrackerRef = useRef<PlayerTracker | null>(null)
@@ -124,8 +140,9 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
 
     // Use video native resolution as the fixed logical coordinate space.
     // All annotations are placed in these coordinates — just like video pixels.
-    const nativeW = videoElement.videoWidth || dims.width
-    const nativeH = videoElement.videoHeight || dims.height
+    const source = videoSourceDimensions(videoElement)
+    const nativeW = source.width || dims.width
+    const nativeH = source.height || dims.height
     refDimsRef.current = { width: nativeW, height: nativeH }
 
     const canvas = new fabric.Canvas(canvasRef.current, {
@@ -152,7 +169,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
     return () => {
       stopClearingLanes()
       cancelCalloutEdit()
-      cancelBusyTools(canvas)
+      cancelBusyTools(canvas, setToolHint)
       canvas.dispose()
       fabricRef.current = null
       setCanvas(null)
@@ -177,9 +194,8 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
     if (dims.width === 0) return false
 
     // Update ref dims if video metadata arrived after init
-    if (videoElement.videoWidth && videoElement.videoHeight) {
-      refDimsRef.current = { width: videoElement.videoWidth, height: videoElement.videoHeight }
-    }
+    const source = videoSourceDimensions(videoElement)
+    if (source.width && source.height) refDimsRef.current = source
     const ref = refDimsRef.current
     const applied = appliedRef.current
     const close = (a: number, b: number) => Math.abs(a - b) < 0.5
@@ -273,6 +289,9 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       ring: 'crosshair',
       zone: 'crosshair',
       callout: 'crosshair',
+      'passing-corridor': 'crosshair',
+      'defensive-triangle': 'crosshair',
+      'route-comparison': 'crosshair',
     }
     const cursor = cursorMap[currentTool] || 'default'
     canvas.defaultCursor = cursor
@@ -417,6 +436,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       annotation.object.visible = visible
       annotation.object.opacity = opacity
       stripReveal(annotation.object)
+      applyAnnotationMotion(annotation.object, annotation, 0)
     })
 
     canvas.renderAll()
@@ -484,6 +504,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       fadeOut,
       drawIn: defaults.drawIn,
       ...(dashed !== undefined ? { dashed } : {}),
+      ...(toolType === 'spotlight' ? { spotlightLighting: DEFAULT_SPOTLIGHT_LIGHTING } : {}),
     })
     // The pen's strokes arrive as 'path'; hidden tools stay out of freeze timing.
     if (toolType === 'path' || DRAW_FRAME_TOOLS.has(toolType)) {
@@ -503,6 +524,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
   const moduleCommit = useCallback<ToolContext['commit']>((object, toolType) => {
     createAnnotationRef.current(object, toolType)
   }, [])
+  const moduleContext = useCallback((canvas: fabric.Canvas) => toolContext(canvas, moduleCommit, setToolHint), [moduleCommit])
 
   // Switching away from a module tool abandons its gesture, unless the tool finishes it instead (a typed callout).
   const previousToolRef = useRef<ToolType>(currentTool)
@@ -513,10 +535,10 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
     if (previous === currentTool || !canvas) return
     finishCalloutEdit({ select: false })
     const tool = NEW_TOOLS[previous]
-    const ctx = toolContext(canvas, moduleCommit)
+    const ctx = moduleContext(canvas)
     if (tool?.onToolSwitch) tool.onToolSwitch(ctx)
     else tool?.cancel?.(ctx)
-  }, [currentTool, moduleCommit])
+  }, [currentTool, moduleContext])
 
   // Keys, playback and seeks while a module tool's gesture (a zone) is in
   // progress. The key listener is on window in the capture phase, so it runs
@@ -534,7 +556,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       else cancelCalloutEdit()
       const current = active()
       if (!current) return
-      abandonGesture(current.tool, toolContext(current.canvas, moduleCommit), reason, useDrawingStore.getState().isRestoring)
+      abandonGesture(current.tool, moduleContext(current.canvas), reason, useDrawingStore.getState().isRestoring)
     }
 
     const handleKey = (e: KeyboardEvent) => {
@@ -542,7 +564,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
       const current = active()
       if (!current?.tool.onKey) return
-      if (current.tool.onKey(toolContext(current.canvas, moduleCommit), e)) {
+      if (current.tool.onKey(moduleContext(current.canvas), e)) {
         e.preventDefault()
         e.stopImmediatePropagation()
       }
@@ -562,10 +584,12 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
     const stopVideo = useVideoStore.subscribe((state, prev) => {
       if (state.isPlaying && !prev.isPlaying) abandon('play')
     })
-    const stopColor = useToolStore.subscribe((state, prev) => {
-      if (state.strokeColor === prev.strokeColor) return
+    const stopAppearance = useToolStore.subscribe((state, prev) => {
+      if (state.strokeColor === prev.strokeColor && state.strokeWidth === prev.strokeWidth &&
+          state.annotationStyle === prev.annotationStyle && state.graphicsPresetId === prev.graphicsPresetId &&
+          state.teamColors === prev.teamColors && state.lineDash === prev.lineDash) return
       const current = active()
-      if (current?.tool.isBusy?.()) current.tool.onColorChange?.(toolContext(current.canvas, moduleCommit))
+      if (current?.tool.isBusy?.()) current.tool.onColorChange?.(moduleContext(current.canvas))
     })
     // Undo/redo, a project load or a canvas swap clears the canvas under the preview.
     const stopDrawing = useDrawingStore.subscribe((state, prev) => {
@@ -578,10 +602,10 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       window.removeEventListener('keydown', handleKey, true)
       videoElement.removeEventListener('seeking', handleSeeking)
       stopVideo()
-      stopColor()
+      stopAppearance()
       stopDrawing()
     }
-  }, [videoElement, moduleCommit])
+  }, [videoElement, moduleContext])
 
   // Handle mouse events for drawing shapes
   useEffect(() => {
@@ -605,7 +629,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
         drawTimeRef.current = DRAW_FRAME_TOOLS.has(currentTool) ? useVideoStore.getState().captureDrawFrame() : null
       }
       if (tool) {
-        tool.onDown?.(toolContext(canvas, moduleCommit), canvas.getPointer(e.e), e)
+        tool.onDown?.(moduleContext(canvas), canvas.getPointer(e.e), e)
         return
       }
       if (currentTool === 'pen' || currentTool === 'select' || currentTool === 'laser') return
@@ -858,13 +882,16 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
         if (DASH_TOOL_TYPES.has(currentTool) && useToolStore.getState().lineDash === 'dashed') applyDash(shape, 'line', true)
         currentShapeRef.current = shape
         canvas.add(shape)
+        if (currentTool === 'spotlight') {
+          applyAnnotationMotion(shape, { toolType: 'spotlight', spotlightLighting: DEFAULT_SPOTLIGHT_LIGHTING }, 0)
+        }
       }
     }
 
     const handleMouseMove = (e: fabric.IEvent) => {
       const tool = NEW_TOOLS[currentTool]
       if (tool) {
-        tool.onMove?.(toolContext(canvas, moduleCommit), canvas.getPointer(e.e), e)
+        tool.onMove?.(moduleContext(canvas), canvas.getPointer(e.e), e)
         return
       }
       // Erase tool: extend preview path
@@ -933,7 +960,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
     const handleMouseUp = (e: fabric.IEvent) => {
       const tool = NEW_TOOLS[currentTool]
       if (tool) {
-        tool.onUp?.(toolContext(canvas, moduleCommit), canvas.getPointer(e.e), e)
+        tool.onUp?.(moduleContext(canvas), canvas.getPointer(e.e), e)
         return
       }
       // Erase tool: find intersecting annotations and remove them
@@ -999,7 +1026,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
           annotationStateAt(annotation, useVideoStore.getState().currentTime, elapsedFor(speedStepsRef.current))
         if (callout && beginCalloutEdit(canvas, callout.id, { stateAt })) return
       }
-      NEW_TOOLS[currentTool]?.onDoubleClick?.(toolContext(canvas, moduleCommit), canvas.getPointer(e.e), e)
+      NEW_TOOLS[currentTool]?.onDoubleClick?.(moduleContext(canvas), canvas.getPointer(e.e), e)
     }
 
     canvas.on('mouse:down', handleMouseDown)
@@ -1013,7 +1040,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       canvas.off('mouse:up', handleMouseUp)
       canvas.off('mouse:dblclick', handleDoubleClick)
     }
-  }, [currentTool, strokeColor, strokeWidth, annotationStyle, textFormat, setIsDrawing, createAnnotation, moduleCommit])
+  }, [currentTool, strokeColor, strokeWidth, annotationStyle, textFormat, setIsDrawing, createAnnotation, moduleContext])
 
   // Update brush when path is created (for pen tool)
   useEffect(() => {
@@ -1071,8 +1098,8 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       // Broadcast to the audience view normalized by the video's native
       // resolution, matching the coordinate space the pointer is already in.
       if (isAudienceOpen && window.electronAPI) {
-        const nativeW = videoElement.videoWidth || ref?.width || 0
-        const nativeH = videoElement.videoHeight || ref?.height || 0
+        const nativeW = ref?.width || 0
+        const nativeH = ref?.height || 0
         if (nativeW > 0 && nativeH > 0) {
           window.electronAPI.sendLaserPosition({
             x: pointer.x / nativeW,
@@ -1121,6 +1148,11 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
             height: dimensions.height,
           }}
         />
+        {TACTICAL_HINTS[currentTool] && (
+          <div role="status" className="absolute bottom-3 left-1/2 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md bg-surface-elevated px-2.5 py-1 text-center text-xs text-text-primary shadow">
+            {toolHint ?? TACTICAL_HINTS[currentTool]}
+          </div>
+        )}
         {/* Laser pointer dot overlay */}
         <div
           ref={laserDotRef}

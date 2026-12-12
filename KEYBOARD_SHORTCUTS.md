@@ -26,6 +26,9 @@ exactly. If you change a default binding in that file, update this doc too.
 | `G` | Player ring tool (Field group) |
 | `Z` | Zone tool (see Zones) |
 | `Shift+T` | Callout tool (double-click a callout, with Select or Callout, to edit its label) |
+| `Shift+F` | Passing Corridor. Drag from the passer toward the receiver. |
+| `Shift+D` | Defensive Triangle. Drag from the midpoint of the base toward the lead defender. |
+| `Shift+R` | Route Comparison. Drag the solid actual route, then the dashed recommended route. Press `Escape` to cancel. |
 | `D` | Toggle line style: Solid / Dashed (line, arrow, arc arrow, pen; also selected drawings) |
 | `E` | Eraser tool |
 
@@ -98,6 +101,7 @@ reads the exact time the key was pressed and doesn't pause or seek. Any
 | `Ctrl+A` | Select all |
 | `Delete` | Delete selected |
 | `Escape` | Deselect / Select tool |
+| `Shift+Y` | Stagger graphic reveals on the selected frame |
 
 On macOS, `Ctrl` shortcuts also respond to `Cmd`.
 

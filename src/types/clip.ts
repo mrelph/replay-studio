@@ -87,6 +87,8 @@ export interface ClipEncodeStartOptions {
   reel?: ClipEncodeReelPart
   /** Voice clips mixed over the audio (MP4 only); see src/export/voiceMix.ts. */
   voice?: VoiceMix
+  /** Game audio gain, independently of the narration mix. */
+  gameGain?: number
   /** Gives the output an audio stream (silence where there is none), so every part of a voiced reel has one. */
   forceAudio?: boolean
 }
@@ -94,7 +96,7 @@ export interface ClipEncodeStartOptions {
 /** `duration` seconds of recordings[recording] from `offset`, placed at `outStart` on the output timeline. `exact`: a take's run, cut and placed to the sample. */
 export interface VoiceTrack { recording: number; offset: number; outStart: number; duration: number; exact: boolean }
 /** Base audio is multiplied by `duckGain` inside `duckWindows` (output seconds). */
-export interface VoiceMix { recordings: Uint8Array[]; tracks: VoiceTrack[]; duckWindows: { start: number; end: number }[]; duckGain: number }
+export interface VoiceMix { recordings: Uint8Array[]; tracks: VoiceTrack[]; duckWindows: { start: number; end: number }[]; duckGain: number; narrationGain?: number }
 
 export interface ClipEncodeReelPart {
   reelId: string

@@ -22,6 +22,7 @@ export interface VoiceGraphInput {
   tracks: { recording: number; offset: number; outStart: number; duration: number; exact: boolean }[]
   duckWindows: { start: number; end: number }[]
   duckGain: number
+  narrationGain?: number
   totalDuration: number
 }
 
@@ -55,10 +56,13 @@ export function voiceFilterParts(baseLabel: string, outLabel: string, input: Voi
     parts.push(`[${input.recordingInputs[r]}:a]asplit=${count}${outs}`)
   })
   const taken = uses.map(() => 0)
+  const narrationVolume = input.narrationGain !== undefined && input.narrationGain !== 1
+    ? `volume=${num(input.narrationGain)},`
+    : ''
   const voiceLabels = input.tracks.map((track, k) => {
     const label = `voice${k}`
     const source = uses[track.recording] > 1 ? `[vrec${track.recording}_${taken[track.recording]++}]` : `[${input.recordingInputs[track.recording]}:a]`
-    const format = `${source}aresample=${SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,`
+    const format = `${source}aresample=${SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,${narrationVolume}`
     if (track.exact) {
       const duration = Math.min(track.duration, input.totalDuration - track.outStart)
       const startSample = Math.round(track.offset * SAMPLE_RATE)
@@ -93,7 +97,7 @@ function isSeconds(value: unknown): value is number {
 
 export function validateVoiceMix(voice: unknown): string | null {
   if (!voice || typeof voice !== 'object') return 'Invalid voice mix'
-  const { recordings, tracks, duckWindows, duckGain } = voice as Record<string, unknown>
+  const { recordings, tracks, duckWindows, duckGain, narrationGain } = voice as Record<string, unknown>
   if (!Array.isArray(recordings) || recordings.length === 0) return 'Invalid voice mix: no recordings'
   if (recordings.length > MAX_VOICE_RECORDINGS) return `Too many voice clips (max ${MAX_VOICE_RECORDINGS})`
   let bytes = 0
@@ -123,5 +127,6 @@ export function validateVoiceMix(voice: unknown): string | null {
     if (!isSeconds(start) || !isSeconds(end) || end < start) return 'Invalid voice duck window'
   }
   if (!isNonNegative(duckGain) || duckGain > 1) return 'Invalid voice duck gain'
+  if (narrationGain !== undefined && (!isNonNegative(narrationGain) || narrationGain > 1)) return 'Invalid narration volume'
   return null
 }

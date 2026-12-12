@@ -4,7 +4,7 @@ import { calloutParts } from '@/utils/calloutGeometry'
 import { badgeParts } from '@/utils/badgeGeometry'
 import { dashPattern, revealDashArray } from '@/utils/lineDash'
 
-export type RevealKind = 'stroke' | 'arrow' | 'ring' | 'zone' | 'badge' | 'callout' | 'none'
+export type RevealKind = 'stroke' | 'arrow' | 'ring' | 'zone' | 'badge' | 'callout' | 'route-comparison' | 'none'
 
 const HEAD_START = 0.85
 
@@ -30,6 +30,7 @@ export function unrevealedGeometry(object: fabric.Object) {
     scaleX: head?.scaleX ?? object.scaleX,
     scaleY: head?.scaleY ?? object.scaleY,
     opacity: fillOriginals.has(object) ? fillOriginals.get(object) : object.opacity,
+    strokeDashArray: strokeOriginals.has(object) ? strokeOriginals.get(object)?.strokeDashArray : object.strokeDashArray,
   }
 }
 
@@ -51,6 +52,11 @@ export function revealKind(toolType: string): RevealKind {
     case 'zone':
     case 'badge':
       return toolType
+    case 'passing-corridor':
+    case 'defensive-triangle':
+      return 'zone'
+    case 'route-comparison':
+      return 'route-comparison'
     case 'callout':
       return 'callout'
     default:
@@ -252,18 +258,22 @@ export function applyReveal(object: fabric.Object, toolType: string, fraction: n
     revealBadge(object, fraction)
   } else if (kind === 'callout') {
     revealCallout(object, fraction)
+  } else if (kind === 'route-comparison' && object instanceof fabric.Group) {
+    object.getObjects().forEach((route, index) => {
+      const parts = arrowParts(route)
+      if (parts) revealArrow(route, parts, fraction, index === 1)
+    })
+    object.dirty = true
   }
 }
 
 /** Restores whatever a reveal saved on the object and its children; anything it did not touch is left alone. */
 export function stripReveal(object: fabric.Object): void {
   restoreStroke(object)
+  restoreHead(object)
+  restoreFill(object)
   if (object instanceof fabric.Group) {
-    object.getObjects().forEach((child) => {
-      restoreStroke(child)
-      restoreHead(child)
-      restoreFill(child)
-    })
+    object.getObjects().forEach(stripReveal)
     object.dirty = true
   }
 }

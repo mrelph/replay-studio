@@ -1,7 +1,7 @@
 import type { Clip, OutputSegment, VoiceMix, VoiceTrack } from '@/types/clip'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
 import { frameIndexAt } from '@/utils/frames'
-import { DUCK_GAIN, voiceAudioKey, voiceHoldSeconds } from '@/utils/voiceClips'
+import { DUCK_GAIN, voiceAudioKey, voiceHoldEnd } from '@/utils/voiceClips'
 import { getVoiceAudio } from '@/voice/voiceAudio'
 import { playOutSeconds } from '@/voice/takePieces'
 import { frozenVoiceInside, segmentOutputDuration, type FreezeAnnotationLike } from './outputTimeline'
@@ -57,7 +57,7 @@ export function withVoiceFreezes(annotations: CarrierLike[], voiceClips: VoiceCl
     .filter((clip) => clip.frozen)
     .map((clip) => ({
       startTime: clip.startTime,
-      freezeDuration: Math.max(voiceHoldSeconds(clip), clip.carrierFreeze ?? 0),
+      freezeDuration: Math.max(voiceHoldEnd(clip), clip.carrierFreeze ?? 0),
       frameFps: fps,
       aligned: clip.carrierFreeze !== undefined,
     }))
@@ -112,7 +112,7 @@ export function placeVoice(segments: OutputSegment[], clip: Pick<Clip, 'start' |
       const sameFrame = (s: OutputSegment) => s.kind === 'hold' && frameIndexAt(s.srcTime, fps) === frame
       let index = segments.findIndex((s) => sameFrame(s) && s.kind === 'hold' && s.srcTime === voice.startTime)
       if (index < 0) index = segments.findIndex(sameFrame)
-      return index < 0 ? null : starts[index]
+      return index < 0 ? null : starts[index] + (voice.take?.holdOffset ?? 0)
     }
     for (let i = 0; i < segments.length; i++) {
       const segment = segments[i]

@@ -12,6 +12,7 @@ import { fabric } from '@/lib/fabric'
 import { toast } from '@/components/ui'
 import { stepFrames } from '@/utils/frames'
 import { dashSelected } from '@/utils/dashSelected'
+import { staggerSelectedFrame } from '@/utils/staggerReveal'
 import { beginVoiceRecording, endVoiceRecording } from '@/voice/voiceRecording'
 import { toggleTake, takeRunning } from '@/voice/takeRecording'
 
@@ -66,6 +67,9 @@ export const TOOL_ACTION_MAP: Partial<Record<ShortcutAction, ToolType>> = {
   'tool.badge': 'badge',
   'tool.zone': 'zone',
   'tool.callout': 'callout',
+  'tool.passingCorridor': 'passing-corridor',
+  'tool.defensiveTriangle': 'defensive-triangle',
+  'tool.routeComparison': 'route-comparison',
 }
 
 export function useKeyboardShortcuts() {
@@ -292,6 +296,10 @@ export function useKeyboardShortcuts() {
       }
 
       // Editing
+      case 'edit.staggerReveal':
+        e.preventDefault()
+        if (!e.repeat && !staggerSelectedFrame()) toast('info', 'Select a frame with at least two graphics')
+        return
       case 'edit.undo':
         e.preventDefault()
         undo()

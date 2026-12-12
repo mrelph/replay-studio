@@ -173,6 +173,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Project save/load
+  getSourceWaveform: (file, id) => ipcRenderer.invoke('video:waveform', file, id),
+  createPlaybackProxy: (file, id) => ipcRenderer.invoke('video:createProxy', file, id),
+  cancelMediaPreview: id => ipcRenderer.invoke('video:cancelPreview', id),
+  releasePlaybackProxy: id => ipcRenderer.invoke('video:releaseProxy', id),
+  recentProjects: () => ipcRenderer.invoke('project:recent'),
+  projectHistory: (file, remove) => ipcRenderer.invoke('project:history', file, remove),
+  openRecentProject: file => ipcRenderer.invoke('project:openRecent', file),
+  previousProject: file => ipcRenderer.invoke('project:previous', file),
+  collectProject: (source, content) => ipcRenderer.invoke('project:collect', source, content),
+  locateVideo: (file, stored, duration) => ipcRenderer.invoke('project:locate', file, stored, duration),
+  onProjectAction: callback => {
+    const handler = (_, action) => callback(action);
+    ipcRenderer.on('project:action', handler);
+    return () => ipcRenderer.removeListener('project:action', handler);
+  },
   saveProject: async (defaultName) => {
     try {
       return await ipcRenderer.invoke('dialog:saveProject', defaultName);

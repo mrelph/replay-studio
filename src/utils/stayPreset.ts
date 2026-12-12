@@ -13,7 +13,7 @@ export const STAY_PRESETS: { value: StayPreset; label: string }[] = [
 
 export const STAY_TOOL_TYPES: ReadonlySet<string> = new Set([
   'pen', 'path', 'line', 'arrow', 'arc-arrow', 'rectangle', 'circle', 'text', 'spotlight', 'magnifier',
-  'pass', 'ring', 'zone', 'badge', 'callout',
+  'passing-corridor', 'defensive-triangle', 'route-comparison', 'pass', 'ring', 'zone', 'badge', 'callout',
 ])
 
 export interface StayTiming {

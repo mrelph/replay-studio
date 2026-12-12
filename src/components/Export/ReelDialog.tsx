@@ -85,6 +85,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
   const speedRegions = useSpeedStore((s) => s.regions)
   const voiceClips = useVoiceStore((s) => s.clips)
   const voiceDuck = useVoiceStore((s) => s.duck)
+  const audioMix = useVoiceStore((s) => s.mixLevels)
   const { sourcePath, probe, error: probeError, loading: loadingProbe } = useVideoProbe(videoSrc)
   const reels = useReelStore((s) => s.reels)
   const saveReel = useReelStore((s) => s.save)
@@ -223,6 +224,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
       speedRegions,
       voiceClips,
       voiceDuck,
+      audioMix,
       quality,
       sourcePath,
       outputPath,
@@ -275,7 +277,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
       setPhase({ kind: 'failed', message: result.error || 'Reel export failed' })
       toast('error', 'Reel export failed')
     }
-  }, [probe, sourcePath, folder, resolveFolderForExport, plan, effectiveName, saveIndividual, inReel, annotations, speedRegions, voiceClips, voiceDuck, quality, saveEditable, previewRendering, selectedId, draft.options])
+  }, [probe, sourcePath, folder, resolveFolderForExport, plan, effectiveName, saveIndividual, inReel, annotations, speedRegions, voiceClips, voiceDuck, audioMix, quality, saveEditable, previewRendering, selectedId, draft.options])
 
   const percent = phase.kind === 'exporting' ? phase.progress?.percent ?? 0 : 0
   const missingClipCount = draft.clipIds.length - inReel.length
@@ -441,6 +443,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
               speedRegions={speedRegions}
               voiceClips={voiceClips}
               voiceDuck={voiceDuck}
+              audioMix={audioMix}
               quality={quality}
               disabled={exporting}
               activeClipId={activeClipId}

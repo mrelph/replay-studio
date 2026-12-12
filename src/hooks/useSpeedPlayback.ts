@@ -54,6 +54,7 @@ export function useSpeedPlayback(video: HTMLVideoElement | null): void {
     apply()
     if (!video.paused) onPlay()
     video.addEventListener('play', onPlay)
+    video.addEventListener('loadedmetadata', apply)
     video.addEventListener('seeking', apply)
     const unsubscribe = useVideoStore.subscribe((state, prev) => {
       if (
@@ -68,6 +69,7 @@ export function useSpeedPlayback(video: HTMLVideoElement | null): void {
     return () => {
       unsubscribe()
       video.removeEventListener('play', onPlay)
+      video.removeEventListener('loadedmetadata', apply)
       video.removeEventListener('seeking', apply)
       cancelAnimationFrame(frame)
       applyRef.current = null

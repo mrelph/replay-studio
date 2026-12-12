@@ -15,11 +15,15 @@ export function newVoiceClipId(): string {
 }
 
 export function voiceAudioKey(clip: VoiceClip): string {
-  return clip.take?.id ?? clip.id
+  return clip.take?.recordingId ?? clip.take?.id ?? clip.id
 }
 
 export function voiceHoldSeconds(clip: VoiceClip): number {
   return clip.take?.hold ?? clip.duration
+}
+
+export function voiceHoldEnd(clip: VoiceClip): number {
+  return (clip.take?.holdOffset ?? 0) + voiceHoldSeconds(clip)
 }
 
 /** The span of a take's pieces: frozen pieces count at their start, playing pieces to their end. */
@@ -39,9 +43,15 @@ export function frozenVoiceAt(clips: VoiceClip[], time: number, fps: number): Vo
   return clips.find((clip) => clip.frozen && frameIndexAt(clip.startTime, fps) === frame)
 }
 
+export function frozenVoicesAt(clips: VoiceClip[], time: number, fps: number): VoiceClip[] {
+  const frame = frameIndexAt(time, fps)
+  return clips.filter((clip) => clip.frozen && frameIndexAt(clip.startTime, fps) === frame)
+    .sort((a, b) => (a.take?.holdOffset ?? 0) - (b.take?.holdOffset ?? 0))
+}
+
 /** Frozen clips as freeze entries for buildOutputTimeline. */
 export function voiceFreezes(clips: VoiceClip[]): { startTime: number; freezeDuration: number }[] {
-  return clips.filter((clip) => clip.frozen).map((clip) => ({ startTime: clip.startTime, freezeDuration: voiceHoldSeconds(clip) }))
+  return clips.filter((clip) => clip.frozen).map((clip) => ({ startTime: clip.startTime, freezeDuration: voiceHoldEnd(clip) }))
 }
 
 // Same rule as findFreezeCarrierAt; not imported because freezeFrame.ts pulls in fabric.
@@ -58,9 +68,7 @@ export function frameHoldSeconds(
   )
   const carrier = carriers.find((a) => a.toolType === 'freeze') ?? carriers[0]
   const carrierSeconds = carrier?.freezeDuration ?? 0
-  const frozen = frozenVoiceAt(clips, time, fps)
-  const voiceSeconds = frozen ? voiceHoldSeconds(frozen) : 0
-  return Math.max(carrierSeconds, voiceSeconds)
+  return Math.max(carrierSeconds, ...frozenVoicesAt(clips, time, fps).map(voiceHoldEnd))
 }
 
 /** Keeps well-formed entries only; used on project load. */
@@ -75,12 +83,22 @@ export function sanitizeVoiceClips(value: unknown): VoiceClip[] {
     if (typeof duration !== 'number' || !Number.isFinite(duration)) continue
     if (take !== undefined) {
       if (!take || typeof take !== 'object') continue
-      const { id: takeId, offset, hold } = take as Record<string, unknown>
+      const { id: takeId, offset, hold, holdOffset, recordingId } = take as Record<string, unknown>
       if (typeof takeId !== 'string' || takeId === '') continue
       if (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0) continue
       if (duration <= 0 || duration > MAX_TAKE_SECONDS + 1) continue
       if (hold !== undefined && (typeof hold !== 'number' || !Number.isFinite(hold) || hold < 0 || hold > duration + 1e-6)) continue
-      clips.push({ id, startTime, duration, frozen, mime, take: hold === undefined ? { id: takeId, offset } : { id: takeId, offset, hold } })
+      if (holdOffset !== undefined && (!frozen || typeof holdOffset !== 'number' || !Number.isFinite(holdOffset) || holdOffset < 0 || holdOffset > MAX_TAKE_SECONDS + 1)) continue
+      if (recordingId !== undefined && (typeof recordingId !== 'string' || recordingId.length === 0)) continue
+      clips.push({
+        id, startTime, duration, frozen, mime,
+        take: {
+          id: takeId, offset,
+          ...(hold === undefined ? {} : { hold }),
+          ...(holdOffset === undefined ? {} : { holdOffset }),
+          ...(recordingId === undefined ? {} : { recordingId }),
+        },
+      })
       continue
     }
     if (duration < MIN_VOICE_SECONDS || duration > MAX_VOICE_SECONDS + 1) continue

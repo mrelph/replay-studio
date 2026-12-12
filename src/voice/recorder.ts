@@ -6,6 +6,8 @@ export interface VoiceRecorder {
 export interface VoiceRecorderDeps {
   getUserMedia?: typeof navigator.mediaDevices.getUserMedia
   createRecorder?: (stream: MediaStream) => MediaRecorder
+  constraints?: MediaTrackConstraints
+  monitor?: (stream: MediaStream) => () => void
   /** Fires once when the recorder stops or errors by itself, or a microphone track ends, before stop()/cancel() was called. */
   onEnded?: () => void
 }
@@ -13,9 +15,16 @@ export interface VoiceRecorderDeps {
 export async function startVoiceRecorder(deps: VoiceRecorderDeps = {}): Promise<VoiceRecorder> {
   const getUserMedia = deps.getUserMedia ?? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices)
   if (!getUserMedia) throw new Error('Microphone not available')
-  const stream = await getUserMedia({ audio: true })
+  const stream = await getUserMedia({ audio: deps.constraints ?? true })
   const tracks = stream.getTracks()
-  const release = () => tracks.forEach((track) => track.stop())
+  const stopMeter = deps.monitor?.(stream)
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    stopMeter?.()
+    tracks.forEach((track) => track.stop())
+  }
 
   let recorder: MediaRecorder
   try {

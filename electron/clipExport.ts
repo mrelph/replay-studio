@@ -155,6 +155,7 @@ export function validateClipEncodeOptions(options: ClipEncodeStartOptions): stri
   if (options.format === 'gif' && fps > 15) return 'GIF frame rate must be at most 15 fps'
   if (options.reel && options.format === 'gif') return 'Reel parts must use MP4'
   if (options.forceAudio !== undefined && typeof options.forceAudio !== 'boolean') return 'Invalid forceAudio'
+  if (options.gameGain !== undefined && (!Number.isFinite(options.gameGain) || options.gameGain < 0 || options.gameGain > 1)) return 'Invalid game audio volume'
   const camera = options.camera
   if (camera !== undefined && (!Array.isArray(camera) || camera.length > MAX_CAMERA_KEYS ||
     camera.some((k, i) => !validCameraKey(k) || (i > 0 && k.time - camera[i - 1].time < 1e-6)))) return 'Invalid camera shots'
@@ -365,7 +366,9 @@ export interface BuildClipEncodeFilterGraphInput {
     tracks: { recording: number; offset: number; outStart: number; duration: number; exact: boolean }[]
     duckWindows: { start: number; end: number }[]
     duckGain: number
+    narrationGain?: number
   }
+  gameGain?: number
   /** Output an audio stream even when the source has none (silence). */
   forceAudio?: boolean
 }
@@ -525,7 +528,11 @@ export function buildClipEncodeFilterGraph(input: BuildClipEncodeFilterGraphInpu
       }
     })
     const aConcatInputs = included.map(({ i }) => `[a${i}]`).join('')
-    filterParts.push(`${aConcatInputs}concat=n=${included.length}:v=0:a=1[${voice ? 'abase' : 'aout'}]`)
+    const baseOutput = voice ? 'abase' : 'aout'
+    const gameGain = input.gameGain ?? 1
+    const adjusted = hasAudio && gameGain !== 1
+    filterParts.push(`${aConcatInputs}concat=n=${included.length}:v=0:a=1[${adjusted ? 'agame' : baseOutput}]`)
+    if (adjusted) filterParts.push(`[agame]volume=${fmt(gameGain)}[${baseOutput}]`)
     if (voice) {
       const firstVoiceInput = overlayConcatListPath ? 2 : 1
       filterParts.push(
@@ -534,6 +541,7 @@ export function buildClipEncodeFilterGraph(input: BuildClipEncodeFilterGraphInpu
           tracks: voice.tracks,
           duckWindows: voice.duckWindows,
           duckGain: voice.duckGain,
+          narrationGain: voice.narrationGain,
           totalDuration: frameCount / fps,
         })
       )
@@ -750,6 +758,7 @@ interface EncodeJob {
   camera?: ClipEncodeStartOptions['camera']
   hasAudio: boolean
   forceAudio: boolean
+  gameGain?: number
   voice: BuildClipEncodeFilterGraphInput['voice']
   tmpDir: string
   overlayPaths: string[]
@@ -789,6 +798,7 @@ export async function startClipEncodeJob(
       tracks: options.voice.tracks.map(({ recording, offset, outStart, duration, exact }) => ({ recording, offset, outStart, duration, exact })),
       duckWindows: options.voice.duckWindows.map(({ start, end }) => ({ start, end })),
       duckGain: options.voice.duckGain,
+      narrationGain: options.voice.narrationGain,
     }
   }
 
@@ -806,6 +816,7 @@ export async function startClipEncodeJob(
     camera: options.camera,
     hasAudio,
     forceAudio: options.forceAudio === true,
+    gameGain: options.gameGain,
     voice,
     tmpDir,
     overlayPaths: [],
@@ -921,6 +932,7 @@ export async function runClipEncodeJob(
     segments: job.segments,
     camera: job.camera,
     hasAudio: job.hasAudio,
+    gameGain: job.gameGain,
     overlayConcatListPath,
     magnifiers: input.magnifiers,
     ...(job.voice ? { voice: job.voice } : {}),

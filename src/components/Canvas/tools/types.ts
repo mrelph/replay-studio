@@ -14,6 +14,7 @@ export interface ToolContext {
   graphics?: GraphicsPreset
   lineDash?: LineDash
   badgeNumber?: string
+  setHint?(hint: string | null): void
   /** Stamps the captured frame time and does everything createAnnotation does. */
   commit(object: fabric.Object, toolType: string): void
 }
@@ -29,7 +30,7 @@ export interface CanvasTool {
   cancel?(ctx: ToolContext): void
   /** The user picked another tool mid-gesture, or playback started or the playhead left the gesture's frame (see abandon.ts). Without this, `cancel` runs. */
   onToolSwitch?(ctx: ToolContext): void
-  /** The tool colour changed while the gesture is in progress. */
+  /** Drawing appearance changed while the gesture is in progress. */
   onColorChange?(ctx: ToolContext): void
   /** True while a multi-step gesture is in progress (used by Task 3). */
   isBusy?(): boolean

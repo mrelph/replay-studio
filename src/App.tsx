@@ -1,3 +1,9 @@
+import { useGraphicsStore } from './stores/graphicsStore'
+import { loadGraphicAssets } from './utils/graphicAssets'
+import GraphicsPanel from './components/Graphics/GraphicsPanel'
+import { Palette } from 'lucide-react'
+import RecentProjects from './components/RecentProjects'
+import { rememberProject } from './utils/recentProjects'
 import { useProjectDraft } from './hooks/useProjectDraft'
 import { useReelStore } from './stores/reelStore'
 import CameraPanel from './components/CameraPanel'
@@ -48,7 +54,13 @@ interface PendingProjectLoad {
   filePath: string | null
   project: ProjectData
   annotations: Annotation[]
+  portable: boolean
+  relinked: boolean
   targetVideoSrc: string
+}
+
+function validLighting(value: Annotation['spotlightLighting']) {
+  return value && [value.dim, value.glow].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ? value : undefined
 }
 
 function videoUrlForPath(filePath: string) {
@@ -91,22 +103,24 @@ function App() {
   const [showExportClips, setShowExportClips] = useState(false)
   /** Tags to start the reel dialog from; null when it's closed. */
   const [reelDialogTags, setReelDialogTags] = useState<string[] | null>(null)
-  const [panel, setPanel] = useState<'clips' | 'layers' | 'camera' | null>(null)
+  const [panel, setPanel] = useState<'clips' | 'layers' | 'camera' | 'graphics' | null>(null)
   const [focus, setFocus] = useState(false)
-  const togglePanel = (next: 'clips' | 'layers' | 'camera') => {
+  const togglePanel = (next: 'clips' | 'layers' | 'camera' | 'graphics') => {
     setPanel(!focus && panel === next ? null : next)
     setFocus(false)
   }
   const [dragOver, setDragOver] = useState(false)
 
   const { recentFiles, addRecentFile, removeRecentFile } = useAppStore()
-  const { reset: resetVideo, setInPoint, setOutPoint } = useVideoStore()
+  const resetVideo = useVideoStore(state => state.reset)
+  const setInPoint = useVideoStore(state => state.setInPoint)
+  const setOutPoint = useVideoStore(state => state.setOutPoint)
   const { annotations, canvas, replaceAnnotations, isRestoring } = useDrawingStore()
   const { clips, setClips } = useClipStore()
   const hasCamera = useCameraStore(s => s.keys.length > 0)
   const speedRegionCount = useSpeedStore((state) => state.regions.length)
   const voiceClipCount = useVoiceStore((state) => state.clips.length)
-  const { save: handleSaveProject, onReelDirty, begin, suspend, confirmLeave, dialogs, status, label } = useProjectDraft()
+  const { save: handleSaveProject, collect, onReelDirty, begin, suspend, confirmLeave, dialogs, status, label } = useProjectDraft()
   const hasReels = useReelStore(state => state.reels.length > 0)
   const videoSrcRef = useRef<string | null>(null)
   const nextProjectRequestIdRef = useRef(0)
@@ -145,11 +159,13 @@ function App() {
       useReelStore.getState().load([])
       useClipStore.getState().setClips([])
       useCameraStore.getState().replaceAll([])
+      useGraphicsStore.getState().load()
       useSpeedStore.getState().replaceAll([])
       stopVoice()
       cancelVoiceRecording()
       discardTake()
       useVoiceStore.getState().replaceAll([])
+      useVoiceStore.getState().resetMixDefaults()
       clearVoiceAudio()
       clearTakeAudio()
       useDrawingStore.getState().clearHistory()
@@ -204,7 +220,7 @@ function App() {
     if (!videoElement || !videoSrc) return
 
     const markReady = () => {
-      if (videoElement.getAttribute('src') === videoSrc && videoElement.readyState >= 1) {
+      if ((videoElement.dataset.source || videoElement.getAttribute('src')) === videoSrc && videoElement.readyState >= 1) {
         setReadyVideoKey(videoKey)
       }
     }
@@ -216,7 +232,7 @@ function App() {
   }, [videoElement, videoSrc, videoKey])
 
   // Load a saved project or a local draft through the same hydration path.
-  const handleLoadProject = useCallback(async (draftJSON?: string) => {
+  const handleLoadProject = useCallback(async (draftJSON?: string, recent?: string, previous = false) => {
     if (!window.electronAPI) return
 
     const requestId = ++nextProjectRequestIdRef.current
@@ -225,17 +241,26 @@ function App() {
     setPendingProjectLoad(null)
 
     try {
-      const filePath = draftJSON === undefined ? await window.electronAPI.loadProject() : null
+      if (recent && !(await window.electronAPI.openRecentProject(recent))) {
+        if (activeProjectRequestIdRef.current === requestId) {
+          activeProjectRequestIdRef.current = null
+          toast('error', 'Project unavailable. Reconnect the drive or use Load Project to find it.')
+        }
+        return
+      }
+      const filePath = recent || (draftJSON === undefined ? await window.electronAPI.loadProject() : null)
       if (activeProjectRequestIdRef.current !== requestId) return
       if (!filePath && draftJSON === undefined) {
         activeProjectRequestIdRef.current = null
         return
       }
-      const result = filePath ? await window.electronAPI.readFile(filePath) : { success: true, content: draftJSON, error: '' }
+      const result = previous && filePath
+        ? { success: true, content: await window.electronAPI.previousProject(filePath) }
+        : filePath ? await window.electronAPI.readFile(filePath) : { success: true, content: draftJSON }
       if (activeProjectRequestIdRef.current !== requestId) return
       if (!result.success || !result.content) {
         activeProjectRequestIdRef.current = null
-        toast('error', 'Could not read the project')
+        toast('error', previous ? 'No earlier save is available on this computer' : 'Could not read the project')
         return
       }
 
@@ -243,9 +268,11 @@ function App() {
       // Build every detached object before switching media. A malformed
       // annotation therefore cannot leave the user on a half-loaded project.
       const restoredAnnotations: Annotation[] = []
+      const images = await loadGraphicAssets(project.annotations.map(a => a.fabricData))
+      if (activeProjectRequestIdRef.current !== requestId) return
       let skippedCount = 0
       for (const serializedAnn of project.annotations) {
-        const object = deserializeFabricObject(fabric, serializedAnn.fabricData)
+        const object = deserializeFabricObject(fabric, serializedAnn.fabricData, images)
         if (!object) {
           skippedCount += 1
           continue
@@ -266,11 +293,23 @@ function App() {
           revealDelay: serializedAnn.revealDelay,
           sequenceOrder: Number.isSafeInteger(serializedAnn.sequenceOrder) && serializedAnn.sequenceOrder! >= 0 ? serializedAnn.sequenceOrder : undefined,
           sequencePause: Number.isFinite(serializedAnn.sequencePause) && serializedAnn.sequencePause! >= 0 && serializedAnn.sequencePause! <= 10 ? serializedAnn.sequencePause : undefined,
+          pulse: serializedAnn.pulse === true,
+          spotlightLighting: validLighting(serializedAnn.spotlightLighting),
           dashed: serializedAnn.dashed,
           freezeDuration: serializedAnn.freezeDuration,
           freezeAuto: serializedAnn.freezeAuto,
           name: serializedAnn.name,
         })
+      }
+      const portable = !!project.videoPath && !/[\\/]/.test(project.videoPath)
+      let relinked = false
+      if (project.videoPath && !(await window.electronAPI.registerVideo(project.videoPath)).success) {
+        if (activeProjectRequestIdRef.current !== requestId) return
+        const located = await window.electronAPI.locateVideo(filePath, project.videoPath, project.sourceDuration)
+        if (activeProjectRequestIdRef.current !== requestId) return
+        if (!located) { activeProjectRequestIdRef.current = null; return }
+        relinked = /[\\/]/.test(project.videoPath) || located.split(/[\\/]/).pop() !== project.videoPath
+        project.videoPath = located
       }
       if (!project.videoPath && videoSrcRef.current && !(await confirmLeave())) return
       if (activeProjectRequestIdRef.current !== requestId) return
@@ -296,7 +335,9 @@ function App() {
       // are ready. Until then the existing document remains untouched.
       setPendingProjectLoad({
         requestId,
-        filePath,
+        filePath: previous ? null : filePath,
+        portable,
+        relinked,
         project,
         annotations: restoredAnnotations,
         targetVideoSrc,
@@ -318,7 +359,7 @@ function App() {
     if (activeProjectRequestIdRef.current !== requestId) return
     if (consumedProjectRequestIdRef.current === requestId) return
     if (videoSrc !== targetVideoSrc) return
-    if (!videoElement || videoElement.getAttribute('src') !== targetVideoSrc) return
+    if (!videoElement || (videoElement.dataset.source || videoElement.getAttribute('src')) !== targetVideoSrc) return
     if (!isVideoMetadataReady || videoElement.readyState < 1) return
     if (!canvas || useDrawingStore.getState().canvas !== canvas || isRestoring) return
 
@@ -330,6 +371,7 @@ function App() {
       setOutPoint(project.outPoint ?? null)
       setClips(project.clips ?? [])
       useCameraStore.getState().replaceAll(project.camera ?? [])
+      useGraphicsStore.getState().load(project.graphics)
       useSpeedStore.getState().replaceAll(project.speedRegions ?? [])
       const voice = restoreVoiceClips(project.voiceClips, project.voiceRecordings)
       stopVoice()
@@ -339,12 +381,20 @@ function App() {
       clearTakeAudio()
       voice.audio.forEach((blob, id) => setVoiceAudio(id, blob))
       useVoiceStore.getState().replaceAll(voice.clips)
+      if (project.audioMix) {
+        const { game, narration, duck } = project.audioMix
+        useVoiceStore.setState({ mixLevels: { game, narration }, duck })
+      } else useVoiceStore.getState().resetMixDefaults()
       decodeTakes(voice.clips)
       useReelStore.getState().load(project.reels ?? [])
-      begin(project.videoPath || decodeURIComponent(targetVideoSrc.slice(targetVideoSrc.lastIndexOf('/') + 1)), filePath, !filePath)
+      begin(project.videoPath || decodeURIComponent(targetVideoSrc.slice(targetVideoSrc.lastIndexOf('/') + 1)), filePath, !filePath || pendingProjectLoad.relinked, pendingProjectLoad.portable)
+      if (filePath) {
+        if (videoElement.readyState >= 2) void rememberProject(filePath, videoElement)
+        else videoElement.addEventListener('loadeddata', () => void rememberProject(filePath, videoElement), { once: true })
+      }
       activeProjectRequestIdRef.current = null
       setPendingProjectLoad((pending) => pending?.requestId === requestId ? null : pending)
-      toast('success', 'Project loaded')
+      toast('success', pendingProjectLoad.relinked ? 'Video relinked. Save the project to keep the new location.' : filePath ? 'Project loaded' : 'Recovered as an unsaved project')
     } catch (err) {
       console.error('Error hydrating project:', err)
       activeProjectRequestIdRef.current = null
@@ -416,6 +466,11 @@ function App() {
   useEffect(() => { handleSaveProjectRef.current = handleSaveProject }, [handleSaveProject])
   useEffect(() => { handleLoadProjectRef.current = handleLoadProject }, [handleLoadProject])
 
+  useEffect(() => window.electronAPI?.onProjectAction(action => {
+    if (action === 'collect') collect()
+    else void handleLoadProjectRef.current(undefined, undefined, true)
+  }), [collect])
+
   // Listen for menu events from Electron - register once, delegate through refs
   useEffect(() => {
     if (window.electronAPI) {
@@ -482,9 +537,8 @@ function App() {
   const isCurrentVideoReady = Boolean(
     videoElement &&
     videoSrc &&
-    videoElement.getAttribute('src') === videoSrc &&
-    isVideoMetadataReady &&
-    videoElement.readyState >= 1
+    (videoElement.dataset.source || videoElement.getAttribute('src')) === videoSrc &&
+    isVideoMetadataReady
   )
 
   return (
@@ -524,6 +578,10 @@ function App() {
             <Button size="sm" variant={!focus && panel === 'camera' ? 'primary' : 'ghost'}
               aria-label="Camera" title="Camera" aria-pressed={!focus && panel === 'camera'} onClick={() => togglePanel('camera')}>
               <Camera size={15} /><span className="max-lg:hidden">Camera</span>
+            </Button>
+            <Button size="sm" variant={!focus && panel === 'graphics' ? 'primary' : 'ghost'}
+              aria-label="Graphics" title="Graphics" aria-pressed={!focus && panel === 'graphics'} onClick={() => togglePanel('graphics')}>
+              <Palette size={15} /><span className="max-xl:hidden">Graphics</span>
             </Button>
             <Button size="sm" variant={focus ? 'primary' : 'ghost'}
               aria-pressed={focus} onClick={() => setFocus(!focus)}>
@@ -582,7 +640,9 @@ function App() {
               <DrawingToolbar />
               <div className="flex-1 flex flex-col min-h-0 min-w-0">
                 <div className="video-container flex-1 flex flex-col min-h-0 relative">
-                  <VideoPlayer key={`player:${videoKey}`} src={videoSrc} onVideoRef={handleVideoRef}>
+                  <VideoPlayer key={`player:${videoKey}`} src={videoSrc}
+                    sourcePath={videoSrc.startsWith('local-video://video/') ? decodeURIComponent(videoSrc.slice('local-video://video/'.length)) : undefined}
+                    onVideoRef={handleVideoRef}>
                     {videoElement && isCurrentVideoReady && (
                       <DrawingCanvas videoElement={videoElement} />
                     )}
@@ -599,6 +659,9 @@ function App() {
                   onExportReel={(tags) => { finishCalloutEdit(); setReelDialogTags(tags) }}
                 />
               </aside>
+              {!focus && panel === 'graphics' && <aside aria-label="Graphics inspector" className="editor-inspector">
+                <GraphicsPanel key={videoKey} close={() => setPanel(null)} />
+              </aside>}
               {!focus && panel === 'camera' && <aside className="editor-inspector">
                 <CameraPanel key={videoKey} close={() => setPanel(null)} />
               </aside>}
@@ -611,8 +674,8 @@ function App() {
             </div>
           </>
         ) : (
-            <div className="flex-1 flex items-center justify-center">
-              <div className="text-center max-w-lg">
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center py-8">
+              <div className="text-center max-w-lg w-full px-4 my-auto">
                 <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center">
                   <Film className="w-8 h-8 text-text-tertiary" />
                 </div>
@@ -626,6 +689,7 @@ function App() {
                   Open Video File
                 </Button>
 
+                <RecentProjects open={file => void handleLoadProject(undefined, file)} />
                 {/* Feature cards */}
                 <div className="grid grid-cols-2 gap-3 mt-8">
                   {[

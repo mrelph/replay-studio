@@ -1,3 +1,6 @@
+import { readKit, type GraphicsKit } from '@/stores/graphicsStore'
+import { parseGraphicTitle, type GraphicTitle } from './titleGraphics'
+import type { SpotlightLighting } from '@/export/annotationMotion'
 import { parseNamedReels, type NamedReel } from '@/stores/reelStore'
 import { readCamera, type CameraKey } from './camera'
 import type { Annotation } from '@/stores/drawingStore'
@@ -7,7 +10,7 @@ import { unrevealedGeometry } from '@/export/reveal'
 import { normalizeTags, clampNotes } from './clipTags'
 import type { SpeedRegion } from './speedRegions'
 import type { VoiceClip } from '@/types/voice'
-import { sanitizeVoiceClips } from './voiceClips'
+import { sanitizeVoiceClips, voiceAudioKey } from './voiceClips'
 import { getVoiceAudio } from '@/voice/voiceAudio'
 
 export interface SerializedAnnotation {
@@ -22,6 +25,8 @@ export interface SerializedAnnotation {
   drawIn?: number
   revealDelay?: number
   sequenceOrder?: number
+  pulse?: boolean
+  spotlightLighting?: SpotlightLighting
   sequencePause?: number
   dashed?: boolean
   name?: string
@@ -49,6 +54,14 @@ export interface SerializedAnnotation {
     scaleX?: number
     scaleY?: number
     opacity?: number
+    flipX?: boolean
+    flipY?: boolean
+    skewX?: number
+    skewY?: number
+    src?: string
+    graphicTitle?: GraphicTitle
+    strokeDashArray?: number[]
+    strokeUniform?: boolean
     /** Absent in files saved before styles existed; null means no shadow. */
     shadow?: { color: string; blur: number; offsetX: number; offsetY: number } | null
     // For lines
@@ -81,6 +94,9 @@ export interface ProjectData {
   createdAt: string
   modifiedAt: string
   videoPath?: string
+  graphics?: GraphicsKit
+  sourceDuration?: number
+  audioMix?: { game: number; narration: number; duck: 'off' | 'low' | 'full' }
   inPoint: number | null
   outPoint: number | null
   annotations: SerializedAnnotation[]
@@ -164,14 +180,15 @@ export async function serializeVoice(
       voiceClips.push({ ...clip, data: await encodeAudio(blob) })
       continue
     }
-    if (!recordings.has(clip.take.id)) {
-      const blob = getAudio(clip.take.id)
+    const key = voiceAudioKey(clip)
+    if (!recordings.has(key)) {
+      const blob = getAudio(key)
       recordings.set(
-        clip.take.id,
-        blob ? { id: clip.take.id, mime: clip.mime, data: await encodeAudio(blob) } : null
+        key,
+        blob ? { id: key, mime: clip.mime, data: await encodeAudio(blob) } : null
       )
     }
-    const recording = recordings.get(clip.take.id)
+    const recording = recordings.get(key)
     if (!recording) continue
     if (!voiceRecordings.includes(recording)) voiceRecordings.push(recording)
     voiceClips.push({ ...clip })
@@ -200,13 +217,13 @@ export function restoreVoiceClips(
     const [clip] = sanitizeVoiceClips([{ ...entry, data: undefined }])
     if (!clip || clipIds.has(clip.id)) continue
     if (clip.take) {
-      const takeId = clip.take.id
-      if (!audio.has(takeId)) {
-        const recording = recordingData.get(takeId)
+      const key = voiceAudioKey(clip)
+      if (!audio.has(key)) {
+        const recording = recordingData.get(key)
         if (!recording || typeof recording.data !== 'string' || recording.data === '') continue
         const bytes = base64ToBytes(recording.data)
         if (!bytes) continue
-        audio.set(takeId, new Blob([bytes], { type: clip.mime }))
+        audio.set(key, new Blob([bytes], { type: clip.mime }))
       }
     } else {
       const { data } = entry as { data?: unknown }
@@ -228,6 +245,7 @@ export function restoreVoiceClips(
  * at each access.
  */
 type SerializableFabricObject = fabric.Object & {
+  graphicTitle?: GraphicTitle
   radius?: number
   rx?: number
   ry?: number
@@ -268,6 +286,12 @@ export function serializeFabricObject(input: fabric.Object): SerializedAnnotatio
     stroke: obj.stroke,
     strokeWidth: obj.strokeWidth,
     shadow: serializeShadow(obj.shadow),
+    ...(obj.flipX ? { flipX: true } : {}),
+    ...(obj.flipY ? { flipY: true } : {}),
+    ...(obj.skewX ? { skewX: obj.skewX } : {}),
+    ...(obj.skewY ? { skewY: obj.skewY } : {}),
+    ...(original.strokeDashArray?.length ? { strokeDashArray: [...original.strokeDashArray] } : {}),
+    ...(obj.strokeUniform ? { strokeUniform: true } : {}),
     ...(obj.originX && obj.originX !== 'left' ? { originX: obj.originX as string } : {}),
     ...(obj.originY && obj.originY !== 'top' ? { originY: obj.originY as string } : {}),
     ...(obj.strokeLineCap && obj.strokeLineCap !== 'butt' ? { strokeLineCap: obj.strokeLineCap as string } : {}),
@@ -275,8 +299,10 @@ export function serializeFabricObject(input: fabric.Object): SerializedAnnotatio
   }
 
   switch (obj.type) {
+    case 'image':
+      return { ...base, src: (input as fabric.Image).getSrc() }
     case 'rect':
-      return { ...base, width: obj.width, height: obj.height }
+      return { ...base, width: obj.width, height: obj.height, ...(obj.rx ? { rx: obj.rx } : {}), ...(obj.ry ? { ry: obj.ry } : {}) }
     case 'circle':
       return { ...base, radius: obj.radius }
     case 'ellipse':
@@ -302,6 +328,7 @@ export function serializeFabricObject(input: fabric.Object): SerializedAnnotatio
     case 'group':
       return {
         ...base,
+        ...(obj.graphicTitle ? { graphicTitle: obj.graphicTitle } : {}),
         objects: obj._objects?.map((o) => serializeFabricObject(o)) || []
       }
     default:
@@ -349,6 +376,8 @@ export function serializeProject(
         revealDelay: ann.revealDelay,
         sequenceOrder: ann.sequenceOrder,
         sequencePause: ann.sequencePause,
+        pulse: ann.pulse,
+        spotlightLighting: ann.spotlightLighting,
         dashed: ann.dashed,
         name: ann.name,
         freezeDuration: ann.freezeDuration,
@@ -448,6 +477,11 @@ export function importProjectFromJSON(json: string): ProjectData {
     if (data.voiceClips !== undefined && !Array.isArray(data.voiceClips)) data.voiceClips = []
     if (data.voiceRecordings !== undefined && !Array.isArray(data.voiceRecordings)) data.voiceRecordings = []
 
+    if (data.graphics !== undefined) data.graphics = readKit(data.graphics)
+    const mix = data.audioMix
+    if (mix && (![mix.game, mix.narration].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+      || !['off', 'low', 'full'].includes(mix.duck))) delete data.audioMix
+    if (!(Number.isFinite(data.sourceDuration) && data.sourceDuration > 0)) delete data.sourceDuration
     return data as ProjectData
   } catch (e) {
     throw new Error(`Failed to parse project file: ${e instanceof Error ? e.message : 'Unknown error'}`)
@@ -455,7 +489,7 @@ export function importProjectFromJSON(json: string): ProjectData {
 }
 
 // Recreate Fabric.js object from serialized data
-export function deserializeFabricObject(fabric: any, data: SerializedAnnotation['fabricData']): any | null {
+export function deserializeFabricObject(fabric: any, data: SerializedAnnotation['fabricData'], images?: ReadonlyMap<string, HTMLImageElement>): any | null {
   const commonProps = {
     left: data.left,
     top: data.top,
@@ -468,6 +502,14 @@ export function deserializeFabricObject(fabric: any, data: SerializedAnnotation[
     strokeWidth: data.strokeWidth,
     selectable: true,
     evented: true,
+    flipX: data.flipX === true,
+    flipY: data.flipY === true,
+    skewX: data.skewX ?? 0,
+    skewY: data.skewY ?? 0,
+    ...(data.strokeUniform ? { strokeUniform: true } : {}),
+    ...(Array.isArray(data.strokeDashArray) && data.strokeDashArray.length <= 32 &&
+      data.strokeDashArray.every(n => Number.isFinite(n) && n >= 0) && data.strokeDashArray.some(n => n > 0)
+      ? { strokeDashArray: [...data.strokeDashArray] } : {}),
     ...(data.originX ? { originX: data.originX } : {}),
     ...(data.originY ? { originY: data.originY } : {}),
     ...(data.strokeLineCap ? { strokeLineCap: data.strokeLineCap } : {}),
@@ -485,8 +527,14 @@ export function deserializeFabricObject(fabric: any, data: SerializedAnnotation[
   }) : undefined
 
   switch (data.type) {
+    case 'image': {
+      const image = data.src && images?.get(data.src)
+      return image ? new fabric.Image(image, commonProps) : null
+    }
     case 'rect':
       return new fabric.Rect({
+        rx: data.rx ?? 0,
+        ry: data.ry ?? 0,
         ...commonProps,
         width: data.width,
         height: data.height,
@@ -522,7 +570,7 @@ export function deserializeFabricObject(fabric: any, data: SerializedAnnotation[
 
     case 'i-text':
     case 'text':
-      return new fabric.IText(data.text || '', {
+      return new (data.type === 'text' ? fabric.Text : fabric.IText)(data.text || '', {
         ...commonProps,
         fontSize: data.fontSize,
         fontFamily: data.fontFamily,
@@ -542,9 +590,11 @@ export function deserializeFabricObject(fabric: any, data: SerializedAnnotation[
       })
 
     case 'group': {
-      const objects = data.objects?.map((o: SerializedAnnotation['fabricData']) => deserializeFabricObject(fabric, o)) || []
+      const objects = data.objects?.map((o: SerializedAnnotation['fabricData']) => deserializeFabricObject(fabric, o, images)) || []
       if (objects.length === 0 || objects.some((o: unknown) => !o)) return null
-      return new fabric.Group(objects, commonProps)
+      const group = new fabric.Group(objects, commonProps)
+      if (data.graphicTitle) group.graphicTitle = parseGraphicTitle(data.graphicTitle)
+      return group
     }
 
     default:

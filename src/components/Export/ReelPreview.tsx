@@ -9,7 +9,7 @@ import { useCameraStore } from '@/stores/cameraStore'
 import { type Annotation } from '@/stores/drawingStore'
 import { useVideoStore } from '@/stores/videoStore'
 import { type ClipExportQuality, type VideoProbe } from '@/types/clip'
-import { type VoiceClip, type VoiceDuck } from '@/types/voice'
+import { type AudioMixLevels, type VoiceClip, type VoiceDuck } from '@/types/voice'
 import { type CameraKey } from '@/utils/camera'
 import { exportBlockedByTake } from '@/voice/takeRecording'
 
@@ -21,6 +21,7 @@ interface ReelPreviewProps {
   speedRegions?: SpeedRegionLike[]
   voiceClips?: VoiceClip[]
   voiceDuck?: VoiceDuck
+  audioMix?: AudioMixLevels
   quality: ClipExportQuality
   disabled: boolean
   onRenderingChange: (rendering: boolean) => void
@@ -36,13 +37,13 @@ type PreviewPhase =
   | { kind: 'error'; input: PreviewInput; message: string }
 
 export default function ReelPreview({
-  plan, probe, sourcePath, annotations, speedRegions, voiceClips, voiceDuck, quality,
+  plan, probe, sourcePath, annotations, speedRegions, voiceClips, voiceDuck, audioMix, quality,
   disabled, onRenderingChange, activeClipId,
 }: ReelPreviewProps) {
   const camera = useCameraStore((s) => s.keys)
   const input = useMemo<PreviewInput>(() => ({
-    plan, probe, sourcePath, annotations, speedRegions, voiceClips, voiceDuck, quality, camera,
-  }), [plan, probe, sourcePath, annotations, speedRegions, voiceClips, voiceDuck, quality, camera])
+    plan, probe, sourcePath, annotations, speedRegions, voiceClips, voiceDuck, audioMix, quality, camera,
+  }), [plan, probe, sourcePath, annotations, speedRegions, voiceClips, voiceDuck, audioMix, quality, camera])
   const [phase, setPhase] = useState<PreviewPhase>({ kind: 'idle' })
   const controllerRef = useRef<AbortController | null>(null)
   const mediaRef = useRef<RenderedReelPreview | null>(null)

@@ -35,6 +35,16 @@ describe('stepLiveReveal', () => {
     expect(stepLiveReveal({ ...base, annotations: ann, prevTime: 5, time: 5, playing: false, autoHold: hold, now: 1200, armed }).get('a')?.fraction).toBeCloseTo(0.875)
     expect(stepLiveReveal({ ...base, annotations: ann, prevTime: 5, time: 5, playing: false, autoHold: hold, now: 1500, armed }).get('a')?.fraction).toBe(1)
   })
+  it('waits for a delayed ring to draw on before pulsing through a hold', () => {
+    const armed = new Map<string, ArmedReveal>()
+    const ring = [{ id: 'ring', toolType: 'ring', startTime: 5, endTime: 5.01, drawIn: 0.3, revealDelay: 0.2, pulse: true }]
+    const hold = { time: 5, startedAt: 1000, endedAt: null }
+    const step = (now: number) => stepLiveReveal({ ...base, annotations: ring, prevTime: 5, time: 5, playing: false, autoHold: hold, now, armed }).get('ring')
+    expect(step(1100)).toEqual({ fraction: 0, due: false })
+    expect(step(1400)?.pulse).toBeUndefined()
+    expect(step(1720)?.pulse).toBeGreaterThan(0.7)
+    expect(step(2500)?.pulse).toBeUndefined()
+  })
   it('counts a finished hold after playback resumes', () => {
     const armed = armedWith('a')
     const hold = { time: 5, startedAt: 1000, endedAt: 1200 }

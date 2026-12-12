@@ -4,6 +4,7 @@ import type { VoiceClip } from '@/types/voice'
 import { frameStart, timeForFrame } from '@/utils/frames'
 import { buildOutputTimeline, exportSpeedSteps } from './outputTimeline'
 import { alignVoiceToCarriers, buildVoiceMix, placeVoice, voiceLimitError, withVoiceFreezes } from './voiceMix'
+import { replaceVoiceSection, voiceEditClock } from '@/voice/voiceEditing'
 
 const voice = (id: string, startTime: number, duration: number, frozen: boolean): VoiceClip => ({
   id, startTime, duration, frozen, mime: 'audio/webm',
@@ -11,6 +12,31 @@ const voice = (id: string, startTime: number, duration: number, frozen: boolean)
 
 describe('timeline holds from frozen voice clips', () => {
   const carrier = { startTime: 3, freezeDuration: 1, toolType: 'freeze' }
+
+  it('places a re-recorded frozen section in the middle of its original hold', () => {
+    const original = voice('original', 3, 3, true)
+    const section = replaceVoiceSection(original, 1, 2, original.mime, () => ({ startTime: original.startTime }))
+    const clip = { start: 0, end: 10 }
+    const { segments } = buildOutputTimeline(clip, withVoiceFreezes([carrier], section.clips, 30), 30)
+    expect(segments).toContainEqual({ kind: 'hold', srcTime: 3, duration: 3 })
+    const placed = placeVoice(segments, clip, section.clips, 30)
+    expect(placed.map(({ outStart, offset, duration }) => [outStart, offset, duration])).toEqual([
+      [3, 0, 1], [4, 0, 1], [5, 2, 1],
+    ])
+    expect(placed[1].key).not.toBe(placed[0].key)
+    expect(placed[2].key).toBe(placed[0].key)
+  })
+
+  it('locates a playing recording edit inside the hold it crosses', () => {
+    const original = voice('moving', 2, 4, false)
+    const hold = { startTime: 3, freezeDuration: 2 }
+    const timeAt = voiceEditClock(original, { fps: 30, duration: 10 }, [hold], [original], [])
+    expect(timeAt(1.5)).toEqual({ startTime: 3, holdOffset: 0.5, holdRemaining: 1.5 })
+    const section = replaceVoiceSection(original, 1.5, 2.5, original.mime, timeAt)
+    const clip = { start: 0, end: 10 }
+    const { segments } = buildOutputTimeline(clip, withVoiceFreezes([hold], section.clips, 30), 30)
+    expect(placeVoice(segments, clip, section.clips, 30).map(({ outStart }) => outStart)).toEqual([2, 3.5, 4.5])
+  })
 
   it('a frozen 3 s clip on a frame with a 1 s freeze yields one 3 s hold', () => {
     const entries = withVoiceFreezes([carrier], [voice('v', 3.01, 3, true)], 30)

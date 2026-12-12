@@ -19,6 +19,9 @@ export type ShortcutAction =
   | 'tool.badge'
   | 'tool.zone'
   | 'tool.callout'
+  | 'tool.passingCorridor'
+  | 'tool.defensiveTriangle'
+  | 'tool.routeComparison'
   | 'tool.toggleDash'
   // Video
   | 'video.playPause'
@@ -60,6 +63,7 @@ export type ShortcutAction =
   | 'edit.selectAll'
   | 'edit.delete'
   | 'edit.deselect'
+  | 'edit.staggerReveal'
   // Colors
   | 'color.1'
   | 'color.2'
@@ -104,6 +108,9 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
   { action: 'tool.badge', label: 'Player number tool', category: 'Tools', binding: { key: 'b', shift: true } },
   { action: 'tool.zone', label: 'Zone tool', category: 'Tools', binding: { key: 'z' } },
   { action: 'tool.callout', label: 'Callout tool', category: 'Tools', binding: { key: 't', shift: true } },
+  { action: 'tool.passingCorridor', label: 'Passing corridor tool', category: 'Tools', binding: { key: 'f', shift: true } },
+  { action: 'tool.defensiveTriangle', label: 'Defensive triangle tool', category: 'Tools', binding: { key: 'd', shift: true } },
+  { action: 'tool.routeComparison', label: 'Route comparison tool', category: 'Tools', binding: { key: 'r', shift: true } },
   { action: 'tool.toggleDash', label: 'Solid / dashed lines', category: 'Tools', binding: { key: 'd' } },
   // Video
   { action: 'video.playPause', label: 'Play / Pause', category: 'Video Playback', binding: { key: ' ' } },
@@ -144,6 +151,7 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
   { action: 'edit.selectAll', label: 'Select all', category: 'Editing', binding: { key: 'a', ctrl: true } },
   { action: 'edit.delete', label: 'Delete selected', category: 'Editing', binding: { key: 'delete' } },
   { action: 'edit.deselect', label: 'Deselect / Select tool', category: 'Editing', binding: { key: 'escape' } },
+  { action: 'edit.staggerReveal', label: 'Stagger reveal on selected frame', category: 'Editing', binding: { key: 'y', shift: true } },
   // Colors (order matches PRESET_COLORS in toolStore.ts, slots 1-9; the 10th
   // preset color, near-black, has no default shortcut)
   { action: 'color.1', label: 'Red', category: 'Colors', binding: { key: '1' } },

@@ -3,14 +3,18 @@ import { cameraAt } from '@/utils/camera'
 import { useRef, useEffect, useState, useCallback } from 'react'
 import { useVideoStore } from '@/stores/videoStore'
 import { useDrawingStore } from '@/stores/drawingStore'
+import { useWaveformStore } from '@/stores/waveformStore'
 import VideoControls from './VideoControls'
-import { toast } from '@/components/ui'
+import { Button, toast } from '@/components/ui'
+import { Gauge, LoaderCircle } from 'lucide-react'
+import { usePlaybackProxy } from './usePlaybackProxy'
+import { rememberVideoSourceDimensions } from '@/utils/videoSourceDimensions'
 import { formatTimecode, frameIndexAt, snapToFrame } from '@/utils/frames'
 import { MAX_PAUSE_DRIFT_SECONDS, autoFreezeOwnsFrame, frameHasDrawings, recordedHold, setFrameFreeze } from '@/utils/freezeMarkers'
 import { previewHoldFor } from '@/utils/holdPreview'
 import { useSpeedPlayback } from '@/hooks/useSpeedPlayback'
 import { useVoiceStore } from '@/stores/voiceStore'
-import { DUCK_GAIN } from '@/utils/voiceClips'
+import { DUCK_GAIN, frozenVoicesAt } from '@/utils/voiceClips'
 import { advanceVoice, createFrameLoop, createPlayingVoiceDuck, crossedHold, hasHoldAhead, hasVoiceAhead, holdIdAt, playVoiceClip, stopVoice, takeCarryPosition, takeHoldSeconds, takeSuccessor, voiceOnFrame, voicesAfterHold, type EffectiveHold } from '@/voice/voicePlayback'
 import type { VoiceClip } from '@/types/voice'
 import { playerHolds, takeLogging, takeResumeSkips, takeRunning } from '@/voice/takeRecording'
@@ -18,16 +22,19 @@ import { playerHolds, takeLogging, takeResumeSkips, takeRunning } from '@/voice/
 interface VideoPlayerProps {
   children?: React.ReactNode
   src: string
+  sourcePath?: string
   onVideoRef?: (video: HTMLVideoElement | null) => void
 }
 
-export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerProps) {
+export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: VideoPlayerProps) {
   const cameraRef = useRef<HTMLDivElement>(null)
   const keys = useCameraStore(s => s.keys)
   const framing = useCameraStore(s => s.preview)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [videoError, setVideoError] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const proxy = usePlaybackProxy(src, sourcePath, videoRef)
+  const { completeSwitch, handlePlaybackError, transition } = proxy
 
   const {
     isPlaying,
@@ -48,8 +55,9 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
   // True while the freeze logic's own snap-to-frame seek is in flight, so
   // 'seeking' doesn't treat it as a user seek (which cancels the resume timer).
   const isFreezeSeekRef = useRef(false)
-  // Stops the voice of the hold in progress, if it has one.
-  const holdVoiceStopRef = useRef<(() => void) | null>(null)
+  // Stops the narration sounding on the current hold.
+  const holdVoiceStops = useRef(new Map<VoiceClip, () => void>())
+  const holdVoiceTimers = useRef<ReturnType<typeof setTimeout>[]>([])
   // The hold in progress: playing clips waiting on its frame start when playback goes on from it.
   const heldRef = useRef<EffectiveHold | null>(null)
   // A playing clip started because playback began on its frame; the next ticks must not start it again.
@@ -61,6 +69,8 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
 
   // Reset triggered freezes when user seeks or pauses
   const resetFreezes = useCallback(() => {
+    holdVoiceTimers.current.forEach(clearTimeout)
+    holdVoiceTimers.current = []
     stopVoice()
     playStartRef.current = null
     heldRef.current = null
@@ -87,6 +97,13 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
     }
   }, [setVideoElement, onVideoRef, resetFreezes])
 
+  useEffect(() => {
+    if (!sourcePath) return
+    const { decodeAudio, reset } = useWaveformStore.getState()
+    void decodeAudio(sourcePath)
+    return reset
+  }, [sourcePath])
+
   // Handle video events
   useEffect(() => {
     const video = videoRef.current
@@ -95,17 +112,39 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
     const handleLoadedMetadata = () => {
       // Keep the element's actual bounds equal to the picture for Fabric.
       // cqh refers to the available area above the transport controls.
-      const stage = cameraRef.current?.parentElement
-      if (stage && video.videoHeight) stage.style.width = `min(100%, ${100 * video.videoWidth / video.videoHeight}cqh)`
-      setDuration(video.duration)
+      if (video.getAttribute('src') === src) {
+        rememberVideoSourceDimensions(video)
+        const stage = cameraRef.current?.parentElement
+        if (video.videoHeight) {
+          const aspect = video.videoWidth / video.videoHeight
+          if (stage) stage.style.width = `min(100%, ${100 * aspect}cqh)`
+          video.style.aspectRatio = String(aspect)
+        }
+        setDuration(video.duration)
+      } else {
+        // A proxy usable for frame editing must cover the same source timeline.
+        const { duration, fps } = useVideoStore.getState()
+        if (!Number.isFinite(video.duration) || Math.abs(video.duration - duration) > Math.max(0.25, 2 / fps)) {
+          handlePlaybackError(video)
+          return
+        }
+      }
+      completeSwitch(video)
     }
 
-    // While any playing clip is heard the game sound is lowered; the store's volume is left alone.
     const duck = createPlayingVoiceDuck(
       video,
-      () => useVideoStore.getState().volume,
-      () => DUCK_GAIN[useVoiceStore.getState().duck],
+      () => useVideoStore.getState().volume * useVoiceStore.getState().mixLevels.game,
+      () => {
+        const { duck, mixLevels } = useVoiceStore.getState()
+        return mixLevels.narration > 0 ? DUCK_GAIN[duck] : 1
+      },
     )
+    duck.volumeChanged()
+    const unsubscribeMix = useVoiceStore.subscribe((state, previous) => {
+      if (state.mixLevels !== previous.mixLevels || state.duck !== previous.duck) duck.volumeChanged()
+      if (state.clips !== previous.clips) stopHoldVoice()
+    })
     // A take records over the voice already there: none of it sounds while one runs.
     const startPlayingVoice = (clip: VoiceClip) => {
       if (!takeRunning()) duck.play(clip)
@@ -160,16 +199,23 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
     const watchVoiceFrames = () => {
       if (!voiceFrames.running && forwardPlayback() && watched()) voiceFrames.start()
     }
+    const clearHoldVoiceTimers = () => {
+      holdVoiceTimers.current.forEach(clearTimeout)
+      holdVoiceTimers.current = []
+    }
     const stopHoldVoice = () => {
-      holdVoiceStopRef.current?.()
-      holdVoiceStopRef.current = null
+      clearHoldVoiceTimers()
+      for (const stop of holdVoiceStops.current.values()) stop()
+      holdVoiceStops.current.clear()
     }
     // Playback goes on from the hold: a take piece's voice carries on into its contiguous next piece, any other is cut.
-    const endHoldVoice = (hold: EffectiveHold | null) => {
+    const endHoldVoice = () => {
+      clearHoldVoiceTimers()
       const { clips } = useVoiceStore.getState()
-      const voice = hold?.voiceId ? clips.find((c) => c.id === hold.voiceId) : undefined
-      if (voice && takeSuccessor(clips, voice)) holdVoiceStopRef.current = null
-      else stopHoldVoice()
+      for (const [voice, stop] of holdVoiceStops.current) {
+        if (!takeSuccessor(clips, voice)) stop()
+      }
+      holdVoiceStops.current.clear()
     }
 
     // Holds the video on a freeze's frame, then resumes once its time is up.
@@ -182,21 +228,32 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
       }
       if (!video.paused) video.pause()
       heldRef.current = hold
-      const voice = hold.voiceId ? useVoiceStore.getState().clips.find((c) => c.id === hold.voiceId) : undefined
+      const voices = hold.voiceId ? frozenVoicesAt(useVoiceStore.getState().clips, hold.time, useVideoStore.getState().fps) : []
+      const first = voices[0]
       // A take piece carrying on a sounding source holds for what is left of it, so picture and sound stay in step.
       let seconds = hold.seconds
-      if (voice && !takeRunning()) {
-        if (voice.take) seconds = takeHoldSeconds(hold.seconds, voice.take.offset, takeCarryPosition(voice))
-        // onEnd can run before the stop function is returned, when there is no audio to play.
-        let stop: (() => void) | null = null
-        let ended = false
-        const onEnd = () => {
-          ended = true
-          if (stop && holdVoiceStopRef.current === stop) holdVoiceStopRef.current = null
+      if (first && !takeRunning()) {
+        if (first.take && !first.take.holdOffset) seconds = takeHoldSeconds(hold.seconds, first.take.offset, takeCarryPosition(first))
+        const advance = hold.seconds - seconds
+        const playHeldVoice = (voice: VoiceClip) => {
+          let stop: (() => void) | null = null
+          let ended = false
+          const onEnd = () => {
+            ended = true
+            if (stop && holdVoiceStops.current.get(voice) === stop) holdVoiceStops.current.delete(voice)
+          }
+          // Edited sections can begin on a freeze already carrying another recording.
+          const channel = voice.take?.holdOffset !== undefined ? 'play' : 'hold'
+          stop = voice.take ? duck.play(voice, channel, onEnd) : playVoiceClip(voice, onEnd, channel)
+          if (!ended) holdVoiceStops.current.set(voice, stop)
         }
-        // A take piece's voice may carry on over the moving video after the hold: it ducks the game sound like a playing clip.
-        stop = voice.take ? duck.play(voice, 'hold', onEnd) : playVoiceClip(voice, onEnd, 'hold')
-        if (!ended) holdVoiceStopRef.current = stop
+        for (const voice of voices) {
+          const offset = voice.take?.holdOffset ?? 0
+          if (offset === 0) playHeldVoice(voice)
+          else holdVoiceTimers.current.push(setTimeout(() => {
+            if (heldRef.current === hold && !takeRunning()) playHeldVoice(voice)
+          }, Math.max(0, offset - advance) * 1000))
+        }
       }
       freezeTimeoutRef.current = setTimeout(() => {
         freezeTimeoutRef.current = null
@@ -232,6 +289,7 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
     }
 
     const handleTimeUpdate = () => {
+      if (transition.current) return
       const { inPoint, outPoint, isLooping } = useVideoStore.getState()
 
       // Enforce out point: when playback reaches the out point, loop or pause
@@ -328,7 +386,7 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
         clearTimeout(freezeTimeoutRef.current)
         freezeTimeoutRef.current = null
         useVideoStore.getState().endAutoHold()
-        endHoldVoice(held)
+        endHoldVoice()
       }
       const timing = useVideoStore.getState().freezeTiming
       if (!timing) return
@@ -387,6 +445,7 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
     }
     const handleError = (e: Event) => {
       const video = e.target as HTMLVideoElement
+      if (handlePlaybackError(video)) return
       const errorMsg = `Video error: ${video.error?.message || 'Unknown'} (code: ${video.error?.code})`
       console.error(errorMsg)
       setVideoError(errorMsg)
@@ -405,6 +464,7 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
     video.addEventListener('canplay', handleCanPlay)
     video.addEventListener('seeking', handleSeeking)
     video.addEventListener('emptied', handleEmptied)
+    if (video.readyState >= 1) handleLoadedMetadata()
     useVideoStore.getState().setInterceptPlay(interceptPlay)
     // Pressing Freeze while an existing freeze is playing out takes it over:
     // stop the auto-resume so the coach's own timing replaces its length.
@@ -440,9 +500,10 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
       video.removeEventListener('emptied', handleEmptied)
       useVideoStore.getState().setInterceptPlay(null)
       unsubscribeFreeze()
+      unsubscribeMix()
       voiceFrames.stop()
     }
-  }, [setCurrentTime, setDuration, setIsPlaying, resetFreezes])
+  }, [setCurrentTime, setDuration, setIsPlaying, resetFreezes, src, completeSwitch, handlePlaybackError, transition])
 
   useSpeedPlayback(videoElement)
 
@@ -460,11 +521,17 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
       request = video.requestVideoFrameCallback(tick)
     }
     const repaint = () => paint(video.currentTime)
-    repaint()
-    request = video.requestVideoFrameCallback(tick)
+    const restart = () => {
+      video.cancelVideoFrameCallback(request)
+      repaint()
+      request = video.requestVideoFrameCallback(tick)
+    }
+    restart()
+    video.addEventListener('loadedmetadata', restart)
     video.addEventListener('seeked', repaint)
     return () => {
       video.cancelVideoFrameCallback(request)
+      video.removeEventListener('loadedmetadata', restart)
       video.removeEventListener('seeked', repaint)
       surface.style.transform = ''
     }
@@ -473,6 +540,20 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
   return (
     <div ref={containerRef} className="flex flex-col h-full w-full overflow-hidden">
       <div className="flex-1 min-h-0 relative flex items-center justify-center bg-black overflow-hidden [container-type:size]">
+        {proxy.available && !videoError && (
+          <Button
+            type="button"
+            className="absolute top-2 right-2 z-10"
+            size="sm"
+            variant="secondary"
+            onClick={() => void proxy.select()}
+            disabled={proxy.disabled}
+            title={proxy.title}
+          >
+            {proxy.isBuilding ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Gauge aria-hidden="true" className="size-3.5" />}
+            {proxy.label}
+          </Button>
+        )}
         {videoError && (
           <div className="absolute top-4 left-4 right-4 bg-error/90 text-white p-3 rounded-lg z-10">
             <p className="font-bold">Error loading video</p>
@@ -487,7 +568,8 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
               // stream, magnifier, trackers). local-video:// is a standard scheme
               // that answers with access-control-allow-origin: *.
               crossOrigin="anonymous"
-              src={src}
+              src={proxy.playbackSrc}
+              data-source={src}
               className="block w-full h-auto"
               onClick={() => {
                 const video = videoRef.current

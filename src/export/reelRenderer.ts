@@ -11,7 +11,7 @@ import type { SpeedRegionLike } from './speedMap'
 import { renderTitleCardRgba, type TitleCardInput } from './titleCard'
 import { alignVoiceToCarriers, placeVoice, withVoiceFreezes } from './voiceMix'
 import { exportSpeedSteps } from './outputTimeline'
-import type { VoiceClip, VoiceDuck } from '@/types/voice'
+import type { AudioMixLevels, VoiceClip, VoiceDuck } from '@/types/voice'
 
 /** Share of the progress bar given to the final join (it copies video, so it's quick). */
 const JOIN_SHARE = 0.05
@@ -39,6 +39,7 @@ interface RenderReelInput {
   /** Voice clips; the plan must be built with their frozen holds (withVoiceFreezes). */
   voiceClips?: VoiceClip[]
   voiceDuck?: VoiceDuck
+  audioMix?: AudioMixLevels
   camera?: CameraKey[]
   quality: ClipExportQuality
   sourcePath: string
@@ -137,7 +138,7 @@ async function renderCardPart(
 }
 
 export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps = defaultDeps): Promise<RenderReelResult> {
-  const { plan, probe, annotations, speedRegions, voiceClips, voiceDuck, quality, sourcePath, onProgress, onLowSpace, signal } = opts
+  const { plan, probe, annotations, speedRegions, voiceClips, voiceDuck, audioMix, quality, sourcePath, onProgress, onLowSpace, signal } = opts
   const keptClipPaths = opts.preview ? null : opts.keptClipPaths
   const camera = opts.camera ?? useCameraStore.getState().keys
   const api = window.electronAPI
@@ -200,6 +201,7 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
           camera,
           ...(voiceClips ? { voiceClips } : {}),
           ...(voiceDuck ? { voiceDuck } : {}),
+          ...(audioMix ? { audioMix } : {}),
           ...(forceAudio ? { forceAudio: true } : {}),
           includeDrawings: true,
           quality,

@@ -8,6 +8,9 @@ export interface ToolDefaults {
 export const TOOL_DEFAULTS: Record<string, ToolDefaults> = {
   pen: { duration: 1.5, fadeIn: 0.1, fadeOut: 0.15, drawIn: 0.4 },
   path: { duration: 1.5, fadeIn: 0.1, fadeOut: 0.15, drawIn: 0.4 },
+  'passing-corridor': { duration: 2.5, fadeIn: 0.1, fadeOut: 0.15, drawIn: 0.4 },
+  'defensive-triangle': { duration: 2.5, fadeIn: 0.1, fadeOut: 0.15, drawIn: 0.45 },
+  'route-comparison': { duration: 2.5, fadeIn: 0.1, fadeOut: 0.15, drawIn: 0.85 },
   arrow: { duration: 2, fadeIn: 0.1, fadeOut: 0.1, drawIn: 0.35 },
   'arc-arrow': { duration: 2, fadeIn: 0.1, fadeOut: 0.1, drawIn: 0.35 },
   pass: { duration: 2, fadeIn: 0, fadeOut: 0.15, drawIn: 0.32 },

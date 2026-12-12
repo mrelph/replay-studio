@@ -4,6 +4,7 @@ import { useDrawingStore } from '@/stores/drawingStore'
 import { useSpeedStore } from '@/stores/speedStore'
 import { annotationStateAt, type ElapsedBetween } from '@/export/annotationTiming'
 import { applyReveal, stripReveal } from '@/export/reveal'
+import { applyAnnotationMotion } from '@/export/annotationMotion'
 import { stepLiveReveal, type ArmedReveal } from '@/export/liveReveal'
 import { buildSpeedSteps, presentationOffset, type SpeedStep } from '@/export/speedMap'
 
@@ -63,6 +64,7 @@ export function useLiveReveal(canvasRef: RefObject<fabric.Canvas | null>, videoE
           annotation.object.visible = visible
           annotation.object.opacity = opacity
           stripReveal(annotation.object)
+          applyAnnotationMotion(annotation.object, annotation, 0)
         }
         canvasRef.current?.requestRenderAll()
       }
@@ -103,13 +105,14 @@ export function useLiveReveal(canvasRef: RefObject<fabric.Canvas | null>, videoE
         const next = new Map<string, { object: unknown; visible: boolean; opacity: number; fraction: number }>()
         let changed = applied.size !== annotations.length
         for (const annotation of annotations) {
-          const { fraction, due, holdElapsed } = reveals.get(annotation.id) ?? { fraction: 1, due: true }
+          const { fraction, due, holdElapsed, pulse } = reveals.get(annotation.id) ?? { fraction: 1, due: true }
           const state = annotationStateAt(annotation, time, elapsed, holdElapsed)
           const visible = state.visible && due
           const opacity = state.opacity
           annotation.object.visible = visible
           annotation.object.opacity = opacity
           applyReveal(annotation.object, annotation.toolType, fraction, { dashed: annotation.dashed })
+          if (applyAnnotationMotion(annotation.object, annotation, visible ? pulse ?? 0 : 0)) changed = true
           const last = applied.get(annotation.id)
           if (!last || last.object !== annotation.object || last.visible !== visible || last.opacity !== opacity || last.fraction !== fraction || fraction < 1) {
             changed = true

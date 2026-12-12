@@ -30,6 +30,16 @@ describe('signatureKey / computeFrameSignature', () => {
     expect(computeFrameSignature(annotations, 5)).toEqual([])
     expect(computeFrameSignature(annotations, 3)).toEqual([{ id: 'a', opacityBucket: 1, revealBucket: 12, revealSteps: 12 }])
   })
+
+  it('includes distinct overlay states during a pulse and settles back to the original signature', () => {
+    const ring = { id: 'ring', toolType: 'ring', startTime: 0, endTime: 3, drawIn: 0.25, pulse: true }
+    const finished = computeFrameSignature([ring], 0.25)
+    const pulsing = computeFrameSignature([ring], 0.48)
+    expect(pulsing[0]?.pulse).toBeGreaterThan(0.7)
+    expect(signatureKey(pulsing)).not.toBe(signatureKey(finished))
+    expect(computeFrameSignature([ring], 1.15)).toEqual(finished)
+    expect(computeFrameSignature([ring], 0.48, 1)[0]?.pulse).toBeUndefined()
+  })
 })
 
 describe('buildDrawingSpans', () => {

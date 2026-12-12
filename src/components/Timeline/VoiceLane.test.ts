@@ -144,10 +144,10 @@ describe('VoiceLane', () => {
     expect(useVoiceStore.getState().clips.map((c) => c.id)).toEqual(['v1'])
   })
 
-  it('offers only Delete for a release 1 clip', async () => {
+  it('offers non-destructive edits and only the single-clip Delete for a release 1 clip', async () => {
     useVoiceStore.setState({ clips: [playing], selectedId: 'v1' })
     await render()
-    expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Delete'])
+    expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Delete', 'Trim to range', 'Split at start', 'Re-record range'])
   })
 
   it('plays no preview on click or key while a take runs', async () => {

@@ -367,10 +367,10 @@ describeIfFfmpeg('voice mixed by real ffmpeg', () => {
     generate(['-f', 'lavfi', '-i', 'sine=frequency=1000:duration=1', '-c:a', 'libopus', voiceFile])
   }
 
-  async function encode(name: string, sourcePath: string, segments: OutputSegment[], voice: VoiceMix, frameCount: number) {
+  async function encode(name: string, sourcePath: string, segments: OutputSegment[], voice: VoiceMix, frameCount: number, gameGain?: number) {
     const output = path.join(tmpDir, `${name}.mp4`)
     const started = await startClipEncodeJob(
-      { outputPath: output, sourcePath, width: W, height: H, fps: FPS, frameCount, quality: 'low', segments, voice },
+      { outputPath: output, sourcePath, width: W, height: H, fps: FPS, frameCount, quality: 'low', segments, voice, gameGain },
       sourcePath === toneSource,
       FPS
     )
@@ -428,6 +428,20 @@ describeIfFfmpeg('voice mixed by real ffmpeg', () => {
     expect(outside).toBeGreaterThan(0.02)
     expect(ducked / outside).toBeGreaterThan(0.25 * 0.7)
     expect(ducked / outside).toBeLessThan(0.25 * 1.3)
+  }, 60_000)
+
+  it('applies independent volume levels and still ducks game audio under narration', async () => {
+    ready()
+    const segments: OutputSegment[] = [{ kind: 'play', srcStart: 0, srcEnd: 6 }]
+    const original = await encode('mix-original', toneSource, segments, voiceMix(2, true), 6 * FPS)
+    const adjusted = await encode('mix-adjusted', toneSource, segments, { ...voiceMix(2, true), narrationGain: 0.5 }, 6 * FPS, 0.3)
+    const ratio = (freq: number, time: number) => {
+      const amplitude = (pcm: Float64Array) => toneAmplitude(pcm, Math.round(time * RATE), Math.round(WINDOW * RATE), freq)
+      return amplitude(adjusted) / amplitude(original)
+    }
+    expect(ratio(440, 1)).toBeCloseTo(0.3, 1)
+    expect(ratio(440, 2.25)).toBeCloseTo(0.3, 1)
+    expect(ratio(1000, 2.25)).toBeCloseTo(0.5, 1)
   }, 60_000)
 
   it('(b) plays a frozen voice over its 2 s hold, over silence', async () => {

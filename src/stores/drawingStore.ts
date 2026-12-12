@@ -1,3 +1,4 @@
+import type { SpotlightLighting } from '@/export/annotationMotion'
 import { create } from 'zustand'
 import type { fabric } from 'fabric'
 import { stripReveal } from '@/export/reveal'
@@ -20,6 +21,8 @@ export interface Annotation {
   revealDelay?: number
   sequenceOrder?: number
   sequencePause?: number
+  pulse?: boolean
+  spotlightLighting?: SpotlightLighting
   dashed?: boolean
   name?: string
   freezeDuration?: number  // seconds to hold video at this annotation's startTime
@@ -47,6 +50,8 @@ interface AnnotationSnapshot {
   revealDelay?: number
   sequenceOrder?: number
   sequencePause?: number
+  pulse?: boolean
+  spotlightLighting?: SpotlightLighting
   dashed?: boolean
   name?: string
   freezeDuration?: number
@@ -151,6 +156,8 @@ function snapshotMetadata(annotation: Annotation): AnnotationSnapshot {
     revealDelay: annotation.revealDelay,
     sequenceOrder: annotation.sequenceOrder,
     sequencePause: annotation.sequencePause,
+    pulse: annotation.pulse,
+    spotlightLighting: annotation.spotlightLighting,
     dashed: annotation.dashed,
     name: annotation.name,
     freezeDuration: annotation.freezeDuration,
@@ -171,7 +178,7 @@ function createSnapshot(canvas: fabric.Canvas, annotations: Annotation[]): UndoS
     tagObject(annotation.object, annotation.id)
   })
 
-  const canvasData = canvas.toJSON([ANNOTATION_ID_PROPERTY]) as unknown as {
+  const canvasData = canvas.toJSON([ANNOTATION_ID_PROPERTY, 'graphicTitle']) as unknown as {
     objects?: Array<Record<string, unknown>>
     [key: string]: unknown
   }

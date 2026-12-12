@@ -21,9 +21,16 @@ export async function startTakeRecorder(
 ): Promise<TakeRecorder> {
   const getUserMedia = deps.getUserMedia ?? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices)
   if (!getUserMedia) throw new Error('Microphone not available')
-  const mic = await getUserMedia({ audio: true })
+  const mic = await getUserMedia({ audio: deps.constraints ?? true })
   const micTracks = mic.getTracks()
-  const releaseMic = () => micTracks.forEach((track) => track.stop())
+  const stopMeter = deps.monitor?.(mic)
+  let released = false
+  const releaseMic = () => {
+    if (released) return
+    released = true
+    stopMeter?.()
+    micTracks.forEach((track) => track.stop())
+  }
 
   let ctx: AudioContext | null = null
   // Held for the recorder's life: an unreferenced source node can be collected and the recording go silent.
@@ -132,10 +139,15 @@ export function decodeTakeAudio(key: string, blob: Blob): Promise<AudioBuffer | 
   if (cached) return Promise.resolve(cached)
   const inFlight = pending.get(key)
   if (inFlight) return inFlight
-  const ctx = getPlaybackContext()
+  let ctx: AudioContext
+  try {
+    ctx = getPlaybackContext()
+  } catch {
+    return Promise.resolve(null)
+  }
   const started = generation
-  const promise = blob
-    .arrayBuffer()
+  const promise = Promise.resolve()
+    .then(() => blob.arrayBuffer())
     .then((data) => ctx.decodeAudioData(data))
     .then(
       (decoded) => {
@@ -164,12 +176,22 @@ export function clearTakeAudio(): void {
   Array.from(playing).forEach((stop) => stop())
 }
 
+export async function readRecordingDuration(blob: Blob): Promise<number | null> {
+  try {
+    const context = getPlaybackContext()
+    return (await context.decodeAudioData(await blob.arrayBuffer())).duration
+  } catch {
+    return null
+  }
+}
+
 export function playTakeRange(
   key: string,
   offset: number,
   duration: number,
   onEnd?: () => void,
-): { stop(): void; extend(duration: number): void; position(): number } | null {
+  volume = 1,
+): { stop(): void; extend(duration: number): void; position(): number; setVolume(volume: number): void } | null {
   const buffer = buffers.get(key)
   if (!buffer || !playbackContext) return null
   const ctx = playbackContext
@@ -177,8 +199,11 @@ export function playTakeRange(
   const source = ctx.createBufferSource()
   source.buffer = buffer
   const gain = ctx.createGain()
+  const volumeGain = ctx.createGain()
+  volumeGain.gain.value = volume
   source.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(volumeGain)
+  volumeGain.connect(ctx.destination)
 
   const startAt = ctx.currentTime
   let endAt = startAt + duration
@@ -210,6 +235,7 @@ export function playTakeRange(
   source.onended = () => {
     source.disconnect()
     gain.disconnect()
+    volumeGain.disconnect()
     finish()
   }
   gain.gain.setValueAtTime(0, startAt)
@@ -220,6 +246,7 @@ export function playTakeRange(
 
   return {
     stop,
+    setVolume: (next) => { volumeGain.gain.value = next },
     extend: (next: number) => {
       if (finished) return
       const now = ctx.currentTime

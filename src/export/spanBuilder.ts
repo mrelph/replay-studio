@@ -4,6 +4,7 @@ import { annotationStateAt, hasPresentationTiming, isRevealDue, revealElapsed, r
 import { framePresentations, type FramePresentation } from './outputTimeline'
 import { presentationOffset, type SpeedStep } from './speedMap'
 import { revealKind } from './reveal'
+import { annotationPulseAt } from './annotationMotion'
 
 /**
  * The fields `computeFrameSignature`/`buildDrawingSpans` need from a live
@@ -23,6 +24,8 @@ export interface AnnotationVisualState {
   /** Draw-on progress in `revealSteps` steps; equals `revealSteps` once finished or when not animated. */
   revealBucket: number
   revealSteps: number
+  /** Pulse strength, quantized to the same precision as draw-on. */
+  pulse?: number
 }
 
 export interface SpanOptions {
@@ -59,7 +62,7 @@ function quantizeOpacity(opacity: number): number {
 
 /** A stable string key for a signature, so two spans' visual states can be compared/deduped cheaply. */
 export function signatureKey(signature: AnnotationVisualState[]): string {
-  return signature.map((s) => `${s.id}:${s.opacityBucket.toFixed(2)}:${s.revealBucket}/${s.revealSteps}`).join('|')
+  return signature.map((s) => `${s.id}:${s.opacityBucket.toFixed(2)}:${s.revealBucket}/${s.revealSteps}${s.pulse ? `:${s.pulse}` : ''}`).join('|')
 }
 
 /**
@@ -83,10 +86,12 @@ export function computeFrameSignature(
     if (!visible || opacity <= 0) continue
     if (!isRevealDue(annotation.startTime, t, holdElapsed, annotation.revealDelay, elapsed)) continue
     const noReveal = annotation.toolType !== undefined && revealKind(annotation.toolType) === 'none'
+    const shownFor = revealElapsed(annotation.startTime, t, holdElapsed, annotation.revealDelay, elapsed)
     const fraction =
-      noReveal || revealSteps <= 1 ? 1 : revealFraction(revealElapsed(annotation.startTime, t, holdElapsed, annotation.revealDelay, elapsed), annotation.drawIn)
+      noReveal || revealSteps <= 1 ? 1 : revealFraction(shownFor, annotation.drawIn)
     const revealBucket = fraction >= 1 ? revealSteps : Math.floor(fraction * revealSteps)
-    states.push({ id: annotation.id, opacityBucket: quantizeOpacity(opacity), revealBucket, revealSteps })
+    const pulse = revealSteps <= 1 ? 0 : Math.round(annotationPulseAt(annotation, shownFor) * revealSteps) / revealSteps
+    states.push({ id: annotation.id, opacityBucket: quantizeOpacity(opacity), revealBucket, revealSteps, ...(pulse > 0 ? { pulse } : {}) })
   }
   states.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return states

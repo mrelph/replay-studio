@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { fabric } from '@/lib/fabric'
-import { applyReveal, stripReveal, strokeLength, revealKind } from './reveal'
+import { applyReveal, stripReveal, strokeLength, revealKind, unrevealedGeometry } from './reveal'
 import { buildRing } from '@/components/Canvas/tools/ringTool'
 import { buildZone } from '@/components/Canvas/tools/zoneTool'
 import { buildBadge } from '@/components/Canvas/tools/badgeTool'
@@ -39,6 +39,9 @@ describe('reveal', () => {
     expect(revealKind('pass')).toBe('arrow')
     expect(revealKind('badge')).toBe('badge')
     expect(revealKind('callout')).toBe('callout')
+    expect(revealKind('passing-corridor')).toBe('zone')
+    expect(revealKind('defensive-triangle')).toBe('zone')
+    expect(revealKind('route-comparison')).toBe('route-comparison')
   })
 
   it('half-reveals a line', () => {
@@ -72,6 +75,22 @@ describe('reveal', () => {
     applyReveal(arrow, 'arrow', 0.9)
     stripReveal(arrow)
     expect(JSON.stringify(arrow.toObject())).toBe(before)
+  })
+
+  it('draws both comparison routes on, preserving the recommended route’s dashes', () => {
+    const actual = new fabric.Path('M 0 0 L 100 0', { stroke: '#f00', strokeWidth: 4 })
+    const recommended = new fabric.Path('M 0 0 L 100 20', { stroke: '#0a0', strokeWidth: 4, strokeDashArray: [12, 8] })
+    const route = new fabric.Group([
+      new fabric.Group([actual, new fabric.Triangle({ width: 12, height: 15 })]),
+      new fabric.Group([recommended, new fabric.Triangle({ width: 12, height: 15 })]),
+    ])
+    const before = JSON.stringify(route.toObject())
+    applyReveal(route, 'route-comparison', 0.5)
+    expect(actual.strokeDashArray).toEqual([100, 100])
+    expect(recommended.strokeDashArray).toEqual(revealDashArray([12, 8], strokeLength(recommended), 0.5 / 0.85))
+    expect(unrevealedGeometry(recommended).strokeDashArray).toEqual([12, 8])
+    stripReveal(route)
+    expect(JSON.stringify(route.toObject())).toBe(before)
   })
 
   it('uses local length on a scaled shape', () => {

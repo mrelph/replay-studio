@@ -25,6 +25,22 @@ class FakeMediaRecorder {
 }
 
 describe('startVoiceRecorder', () => {
+  it('passes the selected input and processing settings to capture and releases its meter', async () => {
+    const { stream } = fakeStream()
+    const getUserMedia = vi.fn().mockResolvedValue(stream)
+    const stopMeter = vi.fn()
+    const monitor = vi.fn(() => stopMeter)
+    const constraints = { deviceId: { exact: 'mic-2' }, noiseSuppression: true, autoGainControl: false }
+    const recorder = await startVoiceRecorder({
+      getUserMedia, constraints, monitor,
+      createRecorder: () => new FakeMediaRecorder() as unknown as MediaRecorder,
+    })
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: constraints })
+    expect(monitor).toHaveBeenCalledWith(stream)
+    await recorder.stop()
+    expect(stopMeter).toHaveBeenCalledOnce()
+  })
+
   it('rejects when the microphone is refused', async () => {
     const getUserMedia = vi.fn().mockRejectedValue(new Error('denied'))
     await expect(startVoiceRecorder({ getUserMedia })).rejects.toThrow('denied')

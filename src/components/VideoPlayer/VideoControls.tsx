@@ -13,6 +13,7 @@ import { formatTimecode } from '@/utils/frames'
 import { regionBadge } from '@/utils/liveRate'
 import { useVoiceRecording, beginVoiceRecording, endVoiceRecording } from '@/voice/voiceRecording'
 import { useTakeRecording, toggleTake } from '@/voice/takeRecording'
+import NarrationStudio from './NarrationStudio'
 
 // 4x/8x are reachable by tapping the forward shuttle (L), so the picker must be able to show them.
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4, 8]
@@ -350,6 +351,7 @@ export default function VideoControls() {
           <SlowButton keyLabel={slowKeyLabel} />
           <VoiceButton keyLabel={voiceKeyLabel} />
           <TakeButton keyLabel={takeKeyLabel} />
+          <NarrationStudio />
 
           <IconButton onClick={() => stepFrame('forward')} title={`Next Frame (${stepForwardKeyLabel})`} size="sm">
             <ChevronRight className="w-4 h-4" />

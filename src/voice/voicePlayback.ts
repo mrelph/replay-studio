@@ -3,9 +3,10 @@ import type { VoiceClip } from '@/types/voice'
 import { toast } from '@/components/ui/Toast'
 import { useVoiceStore, voiceGeneration } from '@/stores/voiceStore'
 import { frameIndexAt } from '@/utils/frames'
-import { voiceAudioKey, voiceHoldSeconds } from '@/utils/voiceClips'
+import { voiceAudioKey, voiceHoldEnd } from '@/utils/voiceClips'
 import { getVoiceAudio, voiceAudioUrl } from './voiceAudio'
 import { decodeTakeAudio, playTakeRange } from './takeAudio'
+import { sameVoiceRecording } from './voiceEditing'
 
 /** How far apart a sounding take source and the next piece's offset may be for the source to carry on into it. */
 export const TAKE_SEAM_SECONDS = 0.25
@@ -28,6 +29,7 @@ export function holdIdAt(time: number, fps: number): string {
 export function effectiveHolds(annotations: Annotation[], clips: VoiceClip[], fps: number): EffectiveHold[] {
   const holds: EffectiveHold[] = []
   const byFrame = new Map<number, EffectiveHold>()
+  const firstVoice = new Map<number, number>()
   // Annotation order first: it is the order the player has always checked freezes in.
   for (const a of annotations) {
     if (!a.freezeDuration || a.freezeDuration <= 0) continue
@@ -44,18 +46,23 @@ export function effectiveHolds(annotations: Annotation[], clips: VoiceClip[], fp
   for (const clip of clips) {
     if (!clip.frozen) continue
     const frame = frameIndexAt(clip.startTime, fps)
+    const offset = clip.take?.holdOffset ?? 0
     const existing = byFrame.get(frame)
     if (existing) {
-      existing.seconds = Math.max(existing.seconds, voiceHoldSeconds(clip))
-      existing.voiceId = clip.id
+      existing.seconds = Math.max(existing.seconds, voiceHoldEnd(clip))
+      if (offset < (firstVoice.get(frame) ?? Infinity)) {
+        existing.voiceId = clip.id
+        firstVoice.set(frame, offset)
+      }
       continue
     }
     // Same rule as findFreezeCarrierAt; a carrier set to 0 still owns the frame's time.
     const carriers = annotations.filter((a) => typeof a.freezeDuration === 'number' && frameIndexAt(a.startTime, fps) === frame)
     const carrier = carriers.find((a) => a.toolType === 'freeze') ?? carriers[0]
     const time = carrier?.startTime ?? clip.startTime
-    const hold: EffectiveHold = { id: holdIdAt(time, fps), time, seconds: voiceHoldSeconds(clip), voiceId: clip.id }
+    const hold: EffectiveHold = { id: holdIdAt(time, fps), time, seconds: voiceHoldEnd(clip), voiceId: clip.id }
     byFrame.set(frame, hold)
+    firstVoice.set(frame, offset)
     holds.push(hold)
   }
   return holds
@@ -218,9 +225,16 @@ export type VoiceChannel = 'play' | 'hold' | 'preview'
 interface PlayingEntry {
   channel: VoiceChannel
   stop: () => void
+  setVolume?: (volume: number) => void
 }
 
 const playing = new Set<PlayingEntry>()
+
+useVoiceStore.subscribe((state, previous) => {
+  if (state.mixLevels.narration !== previous.mixLevels.narration) {
+    for (const entry of playing) entry.setVolume?.(state.mixLevels.narration)
+  }
+})
 
 /** One take source sounding, carried on across contiguous pieces. `owner` is the piece now playing it; `ends` are the onEnds of every piece it has played. */
 interface TakeRun {
@@ -242,11 +256,12 @@ export function takeSuccessor(clips: VoiceClip[], clip: VoiceClip): VoiceClip | 
   const take = clip.take
   if (!take) return undefined
   const end = take.offset + clip.duration
-  return clips.find((c) => c !== clip && c.take?.id === take.id && Math.abs(c.take.offset - end) < 1e-6)
+  return clips.find((c) => c !== clip && c.take && sameVoiceRecording(c, clip) && Math.abs(c.take.offset - end) < 1e-6)
 }
 
 function contiguous(before: VoiceClip, after: VoiceClip): boolean {
-  return before.take !== undefined && after.take?.id === before.take.id && Math.abs(before.take.offset + before.duration - after.take.offset) < 1e-6
+  return before.take !== undefined && after.take !== undefined && sameVoiceRecording(before, after)
+    && Math.abs(before.take.offset + before.duration - after.take.offset) < 1e-6
 }
 
 /** The playback run (not a preview) of `clip`'s take that would carry on into it: still before its scheduled end, within 0.25 s of the piece's offset, or for a frozen piece carrying on its contiguous predecessor anywhere in [offset − 0.25, offset + 0.6]. */
@@ -327,7 +342,7 @@ function playTakePiece(clip: VoiceClip, onEnd: (() => void) | undefined, channel
     playing.delete(fresh.entry)
     for (const ended of [...fresh.ends]) ended()
   }
-  const range = playTakeRange(key, take.offset, to - take.offset, finish)
+  const range = playTakeRange(key, take.offset, to - take.offset, finish, useVoiceStore.getState().mixLevels.narration)
   if (!range) {
     reportUnplayable(key)
     end()
@@ -336,6 +351,7 @@ function playTakePiece(clip: VoiceClip, onEnd: (() => void) | undefined, channel
   fresh.position = range.position
   fresh.extend = range.extend
   fresh.entry.stop = range.stop
+  fresh.entry.setVolume = range.setVolume
   runs.add(fresh)
   playing.add(fresh.entry)
   return pieceStop(fresh, owner, end)
@@ -397,6 +413,7 @@ function playVoice(id: string, onEnd?: () => void, channel: VoiceChannel = 'prev
     return () => {}
   }
   const audio = playerFactory(url)
+  audio.volume = useVoiceStore.getState().mixLevels.narration
   let done = false
   const finish = () => {
     if (done) return
@@ -411,7 +428,7 @@ function playVoice(id: string, onEnd?: () => void, channel: VoiceChannel = 'prev
     audio.pause()
     finish()
   }
-  const entry = { channel, stop }
+  const entry = { channel, stop, setVolume: (value: number) => { audio.volume = value } }
   audio.addEventListener('ended', finish)
   audio.addEventListener('error', finish)
   playing.add(entry)
@@ -428,24 +445,17 @@ export function stopVoice(channel?: VoiceChannel): void {
 /** Plays clips ('play' by default, or a take piece's hold voice on 'hold') with `target`'s volume lowered while any of them is sounding; the volume comes back when the last one ends or is stopped. A take run counts until its source ends. Returns the clip's stop function. */
 export function createPlayingVoiceDuck(target: { volume: number }, volume: () => number, gain: () => number) {
   let sounding = 0
-  let duckGain: number | null = null
+  const updateVolume = () => { target.volume = volume() * (sounding > 0 ? gain() : 1) }
   return {
     play(clip: VoiceClip, channel: VoiceChannel = 'play', onEnd?: () => void): () => void {
-      duckGain = gain()
-      target.volume = volume() * duckGain
       sounding += 1
+      updateVolume()
       return playVoiceClip(clip, () => {
         sounding -= 1
-        if (sounding === 0) {
-          duckGain = null
-          target.volume = volume()
-        }
+        updateVolume()
         onEnd?.()
       }, channel)
     },
-    /** The store's volume changed (and was written to the element as is): lower it again while ducked. */
-    volumeChanged() {
-      if (duckGain !== null) target.volume = volume() * duckGain
-    },
+    volumeChanged: updateVolume,
   }
 }

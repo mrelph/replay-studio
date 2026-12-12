@@ -6,6 +6,7 @@ import { useSpeedStore } from './speedStore'
 import { useVoiceStore } from './voiceStore'
 import { getVoiceAudio } from '@/voice/voiceAudio'
 import type { VoiceClip } from '@/types/voice'
+import { voiceAudioKey } from '@/utils/voiceClips'
 
 const canvases: Array<InstanceType<typeof fabric.Canvas>> = []
 const originalGetContext = HTMLCanvasElement.prototype.getContext
@@ -51,6 +52,57 @@ afterEach(() => {
 })
 
 describe('voice store undo', () => {
+  it('splits a recording at a shared boundary without copying its audio, and can undo', () => {
+    const original = clip('edit-split', 4, false)
+    useVoiceStore.getState().add(original, blob('original'))
+    useVoiceStore.getState().split(original.id, 0.75)
+    const [left, right] = useVoiceStore.getState().clips
+    expect(left).toMatchObject({ startTime: 4, duration: 0.75, take: { offset: 0 } })
+    expect(right).toMatchObject({ startTime: 4.75, duration: 1.25, take: { offset: 0.75 } })
+    expect(voiceAudioKey(left)).toBe(voiceAudioKey(right))
+    undo()
+    expect(useVoiceStore.getState().clips).toEqual([original])
+  })
+
+  it('splits at the source frame shown at that recording offset in slow motion', () => {
+    useSpeedStore.getState().place({ id: 'voice-slow', start: 4, end: 8, speed: 0.5 })
+    const original = clip('edit-speed', 5, false)
+    useVoiceStore.getState().add(original, blob('original'))
+    useVoiceStore.getState().split(original.id, 1)
+    const [, right] = useVoiceStore.getState().clips
+    expect(right).toMatchObject({ startTime: 5.5, duration: 1, take: { offset: 1 } })
+  })
+
+  it('trims on the recording clock while keeping a frozen segment on its frame', () => {
+    const original = clip('edit-trim', 4)
+    useVoiceStore.getState().add(original, blob('original'))
+    useVoiceStore.getState().trim(original.id, 0.25, 1.5)
+    expect(useVoiceStore.getState().clips).toEqual([
+      expect.objectContaining({ startTime: 4, duration: 1.25, take: { id: original.id, offset: 0.25, holdOffset: 0, hold: 1.25 } }),
+    ])
+  })
+
+  it('replaces just the chosen interval and ignores a result for a stale piece', () => {
+    const original = { ...clip('edit-replacement', 4), take: { id: 'editing-take', offset: 3, hold: 2 } }
+    const another = { ...clip('edit-another', 8, false), take: { id: 'editing-take', offset: 5 } }
+    const originalAudio = blob('original')
+    const replacementAudio = blob('replacement')
+    useVoiceStore.getState().addTake([original, another], originalAudio)
+    useVoiceStore.getState().replaceSection(original, 0.5, 1.25, replacementAudio, original.mime)
+    const [first, replaced, last, untouched] = useVoiceStore.getState().clips
+    expect([first, replaced, last].map((part) => [part.take?.offset, part.take?.holdOffset, part.duration])).toEqual([
+      [3, 0, 0.5], [0, 0.5, 0.75], [4.25, 1.25, 0.75],
+    ])
+    expect(untouched).toBe(another)
+    expect(getVoiceAudio(voiceAudioKey(replaced))).toBe(replacementAudio)
+    expect(getVoiceAudio(voiceAudioKey(first))).toBe(originalAudio)
+    expect(getVoiceAudio(voiceAudioKey(last))).toBe(originalAudio)
+    useVoiceStore.getState().replaceSection(original, 0.5, 1.25, blob('late'), original.mime)
+    expect(useVoiceStore.getState().clips).toEqual([first, replaced, last, untouched])
+    undo()
+    expect(useVoiceStore.getState().clips).toEqual([original, another])
+  })
+
   it('undoes and redoes add, keeping the audio', () => {
     useVoiceStore.getState().add(clip('a', 1), blob('a'))
     expect(ids()).toEqual(['a'])

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useId, useReducer, useRef, useState, type Ref }
 import {
   MousePointer2, Pen, Minus, ArrowUpRight, Redo, Square, Circle, Type,
   Sun, ZoomIn, Undo2, Redo2, Trash2, Eraser, Bold, Italic, Underline, Plus,
-  RectangleHorizontal, CircleDot, Pentagon, MessageSquareText, ChevronRight, X, Route, Hash, type LucideIcon,
+  RectangleHorizontal, CircleDot, Pentagon, MessageSquareText, ChevronRight, X, Route, Hash,
+  ArrowRightFromLine, Triangle, GitFork, type LucideIcon,
 } from 'lucide-react'
 import { useToolStore, PRESET_COLORS, STROKE_WIDTHS, type ToolType } from '@/stores/toolStore'
 import { useDrawingStore } from '@/stores/drawingStore'
+import { useGraphicsStore } from '@/stores/graphicsStore'
 import { fabric } from '@/lib/fabric'
 import { Modal, Button, Select } from '@/components/ui'
 import { STAY_PRESETS, STAY_TOOL_TYPES, stayTiming, type StayPreset } from '@/utils/stayPreset'
@@ -54,6 +56,11 @@ const TOOL_GROUPS: { label: string; tools: { tool: ToolType; icon: LucideIcon; l
     { tool: 'badge', icon: Hash, label: 'Player Number', shortcut: 'Shift+B' },
     { tool: 'zone', icon: Pentagon, label: 'Zone', shortcut: 'Z' },
     { tool: 'callout', icon: MessageSquareText, label: 'Callout', shortcut: 'Shift+T' },
+  ] },
+  { label: 'Tactics', tools: [
+    { tool: 'passing-corridor', icon: ArrowRightFromLine, label: 'Passing Corridor', shortcut: 'Shift+F' },
+    { tool: 'defensive-triangle', icon: Triangle, label: 'Defensive Triangle', shortcut: 'Shift+D' },
+    { tool: 'route-comparison', icon: GitFork, label: 'Route Comparison', shortcut: 'Shift+R' },
   ] },
   { label: 'Effects', tools: [
     { tool: 'spotlight', icon: Sun, label: 'Spotlight', shortcut: 'S' },
@@ -163,6 +170,12 @@ export default function DrawingToolbar() {
   const showTextGroup = currentTool === 'text' || selectedText.length > 0
   // Show the selected text's own format; otherwise the format new text will get.
   const shownFormat = selectedText.length > 0 ? readTextFormat(selectedText[0]) : textFormat
+
+  const changeTeamColor = (index: 0 | 1, color: string) => {
+    setTeamColor(index, color)
+    const [primary, accent] = useToolStore.getState().teamColors
+    useGraphicsStore.setState(({ kit }) => ({ kit: { ...kit, primary, accent }, configured: true }))
+  }
 
   const changeTextFormat = (changes: Partial<TextFormat>) => {
     setTextFormat(changes)
@@ -341,11 +354,11 @@ export default function DrawingToolbar() {
               <SettingGroup label="Team colors">
                 <div className="grid grid-cols-2 gap-2">
                   <label className="flex items-center gap-2 text-xs">
-                    <input type="color" value={teamColors[0]} onChange={(event) => setTeamColor(0, event.target.value)} className="h-7 w-7 rounded border border-border-subtle bg-surface-sunken" />
+                    <input type="color" value={teamColors[0]} onChange={(event) => changeTeamColor(0, event.target.value)} className="h-7 w-7 rounded border border-border-subtle bg-surface-sunken" />
                     Primary
                   </label>
                   <label className="flex items-center gap-2 text-xs">
-                    <input type="color" value={teamColors[1]} onChange={(event) => setTeamColor(1, event.target.value)} className="h-7 w-7 rounded border border-border-subtle bg-surface-sunken" />
+                    <input type="color" value={teamColors[1]} onChange={(event) => changeTeamColor(1, event.target.value)} className="h-7 w-7 rounded border border-border-subtle bg-surface-sunken" />
                     Accent
                   </label>
                 </div>

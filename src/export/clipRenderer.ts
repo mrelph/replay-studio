@@ -7,10 +7,11 @@ import { buildOutputTimeline, exportSpeedSteps, speedRegionLimitError } from './
 import type { SpeedRegionLike } from './speedMap'
 import { buildDrawingSpansWithinBudget, signatureKey, type DrawingSpan, type SpanAnnotationLike } from './spanBuilder'
 import { applyReveal, stripReveal } from './reveal'
+import { applyAnnotationMotion, type AnnotationMotion } from './annotationMotion'
 import { prepareRebuiltObject } from '@/utils/calloutGeometry'
 import { buildMagnifierOps, computeMagnifierSampleRect, MAGNIFIER_ZOOM_LEVEL, type MagnifierAnnotationLike } from './magnifierOps'
 import { alignVoiceToCarriers, buildVoiceMix, placeVoice, voiceLimitError, withVoiceFreezes } from './voiceMix'
-import type { VoiceClip, VoiceDuck } from '@/types/voice'
+import type { AudioMixLevels, VoiceClip, VoiceDuck } from '@/types/voice'
 import type { CameraKey } from '@/utils/camera'
 
 // Re-exported for `clipRenderer.test.ts` and any other caller that imported
@@ -31,6 +32,7 @@ export interface RenderClipOptions {
   /** Voice clips from `useVoiceStore`; frozen ones lengthen their frame's hold, and MP4 mixes them in. */
   voiceClips?: VoiceClip[]
   voiceDuck?: VoiceDuck
+  audioMix?: AudioMixLevels
   camera?: CameraKey[]
   /** MP4 only: give the output an audio stream even when it has none (every part of a voiced reel). */
   forceAudio?: boolean
@@ -73,7 +75,7 @@ function cloneMagnifierRing(object: fabric.Object): fabric.Object {
   return clone
 }
 
-interface ClonedAnnotation {
+interface ClonedAnnotation extends AnnotationMotion {
   annotationId: string
   toolType: string
   dashed?: boolean
@@ -87,7 +89,8 @@ async function renderSpanRgba(
   signature: DrawingSpan['signature']
 ): Promise<Uint8Array> {
   const stateById = new Map(signature.map((s) => [s.id, s]))
-  for (const { annotationId, toolType, dashed, clone } of clones) {
+  for (const annotation of clones) {
+    const { annotationId, toolType, dashed, clone } = annotation
     const state = stateById.get(annotationId)
     if (state === undefined) {
       clone.visible = false
@@ -96,6 +99,7 @@ async function renderSpanRgba(
       clone.visible = true
       clone.opacity = state.opacityBucket
       if (toolType !== 'magnifier') applyReveal(clone, toolType, state.revealBucket / state.revealSteps, { dashed })
+      applyAnnotationMotion(clone, annotation, state.pulse ?? 0)
     }
   }
   staticCanvas.renderAll()
@@ -142,7 +146,7 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
   if (voiceError) return { success: false, error: voiceError }
 
   const { segments, frameCount } = buildOutputTimeline(clip, freezes, fps, speedSteps, probe.fps)
-  const voice = format === 'mp4' && voiceClips.length > 0
+  const voice = format === 'mp4' && voiceClips.length > 0 && opts.audioMix?.narration !== 0
     ? await buildVoiceMix(placeVoice(segments, clip, voiceClips, probe.fps, { freezes, speedSteps }), opts.voiceDuck ?? 'low')
     : undefined
 
@@ -161,7 +165,8 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
     format,
     segments,
     ...(reel ? { reel } : {}),
-    ...(voice ? { voice } : {}),
+    ...(voice ? { voice: opts.audioMix ? { ...voice, narrationGain: opts.audioMix.narration } : voice } : {}),
+    ...(format === 'mp4' && opts.audioMix ? { gameGain: opts.audioMix.game } : {}),
     ...(opts.forceAudio && format === 'mp4' ? { forceAudio: true } : {}),
   })
   if (!startResult.ok) return { success: false, error: startResult.error }
@@ -197,6 +202,7 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
       fadeOut: a.fadeOut,
       drawIn: a.drawIn,
       revealDelay: a.revealDelay,
+      pulse: a.pulse,
       toolType: a.toolType,
     }))
 
@@ -211,7 +217,14 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
       const clone = isMagnifier ? cloneMagnifierRing(annotation.object) : await cloneAnnotationObject(annotation.object)
       prepareRebuiltObject(clone, annotation.toolType)
       staticCanvas.add(clone)
-      clones.push({ annotationId: annotation.id, toolType: annotation.toolType, dashed: annotation.dashed, clone })
+      clones.push({
+        annotationId: annotation.id,
+        toolType: annotation.toolType,
+        dashed: annotation.dashed,
+        pulse: annotation.pulse,
+        spotlightLighting: annotation.spotlightLighting,
+        clone,
+      })
     }
 
     // Render each distinct signature once (dedup: a static drawing costs one PNG for its whole "on" span).

@@ -15,11 +15,16 @@ permissions:
   contents: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
   # The three build jobs each publish to the GitHub Release for the tag. When
   # none exists yet they race to create it, and GitHub can end up with two
   # releases for one tag, each holding part of the files (this happened on
   # v1.9.1). Creating the release once, up front, removes the race.
   create-release:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - name: Create the release if it does not exist

@@ -6,6 +6,14 @@ A desktop video markup app with telestrator-style drawing tools for annotating, 
 
 Replay Studio is an Electron app. Load a video, draw on it, cut clips, and export MP4 or GIF with the drawings burned in. It suits sports analysis, coaching feedback, tutorials and content creation. The default ice-hockey-friendly tools (player rings, zones, callouts) are aimed at game footage, but nothing limits it to that.
 
+## Broadcast graphics
+
+Open **Graphics → Look** to choose Broadcast, Coaching or Minimal. Pick colors, add a team name and upload a logo. **Apply look** can style future drawings, restyle the project while preserving drawing colors, or recolor existing drawings. One Undo restores the previous look.
+
+Use **Titles** to place player nameplates, lower thirds, teaching captions or an embedded logo. Kits and text templates are saved locally for reuse. Applied settings and placed graphics travel with the project. Select an existing logo and use **Replace logo** to change its image.
+
+Draw a passing corridor or a defensive triangle to explain coverage. Use **Route comparison** to trace the actual path, then draw a dashed recommendation. **Motion** controls draw-on timing, pulse, spotlight lighting and staggered reveals. See **Help → User Guide → Broadcast graphics** for details.
+
 ## Installation
 
 Download an installer from [GitHub Releases](https://github.com/mrelph/replay-studio/releases):
@@ -19,6 +27,8 @@ See [RELEASING.md](RELEASING.md) for how releases are cut and what auto-update l
 ## Features
 
 ### Video Playback
+- Use **Create proxy** for a temporary lower-resolution preview of a large game. When it finishes, choose **Use proxy**. All exports read the original source.
+- The timeline shows the source waveform after background analysis. Clip thumbnails load on demand.
 - Load local video files (MP4, AVI, MOV, MKV, WebM) by drag and drop, the Open button or the recent files list
 - Frame-by-frame stepping, J/K/L shuttle and variable playback speed
 - In/Out points, and a timeline with snapping to the playhead, freezes and whole frames
@@ -49,18 +59,20 @@ See [RELEASING.md](RELEASING.md) for how releases are cut and what auto-update l
 - Hold `W` while the video plays to record a 50% slow-motion region; adjust regions on the timeline's Speed lane (25%, 50%, 75%, 2x); timeline bars that overlap in time are packed onto separate rows
 
 ### Narration
+- Use **Narration settings** to choose and test the microphone, monitor levels, enable noise reduction and leveling, and balance narration against the game. The mix is saved with the project.
 - Hold `N` (or the mic button beside Freeze and Slow) to record your voice; a tap under 0.3 s records nothing, and a clip stops by itself at 120 s
 - Recorded on a paused frame, the frame freezes for as long as the voice lasts (or the frame's own freeze if that is longer); each frame holds one voice clip, and recording again replaces it
-- Recorded while the video plays, the voice goes over the moving video and the game sound drops; "Game sound under voice" in the timeline header sets Low, Off or Full
+- Recorded while the video plays, the voice goes over the moving video and the game sound drops; "Game sound under voice" in the timeline header sets Low, Muted or Full
 - `Shift+N` (or the Record take button) records a take: talk while you play, pause, step and draw, then press it again to stop. A take stops by itself at 10 minutes
 - Clips show on the Voice lane: click one to select and hear it, then press Delete or Backspace (or the Delete button) to remove it. Undo and Redo cover them
+- Set Start and End on a selected voice piece, then choose **Trim to range**, **Split at start** or **Re-record range**. Re-recording preserves audio on either side of the selected range.
 - The microphone permission is asked on first use. Everything stays on your computer
 
 ### Clips and Highlight Reels
 - Mark clips from In/Out (`Shift+C`) or around the playhead (`X`)
 - Tag clips, add notes, set tags that auto-apply to new clips, and filter by tag
 - Export selected clips to individual MP4s with a `clips.csv` manifest
-- "Export reel…" joins chosen clips into one MP4, with optional title cards and chapters
+- **Reel builder** saves named sequences, previews chapters and joins selected clips into an MP4 with optional title cards.
 - Clips and reels save straight to the export folder (Downloads by default) with no folder prompt; the dialog shows "Save to: …" with a Change… button. Set it under File → Export Folder…, or use File → Reset Export Folder to Downloads
 
 ### Export
@@ -75,7 +87,10 @@ See [RELEASING.md](RELEASING.md) for how releases are cut and what auto-update l
 - The drawing toolbar and video controls wrap onto extra lines in a narrow window
 
 ### Projects
-- Save and load projects as `.rsproj` files (annotations, freezes, clips, speed regions and voice clips with their audio)
+- Save and load projects as `.rsproj` files with drawings, freezes, clips, speed changes, narration, camera moves and saved reels. Open recent projects from the start screen.
+- **File → Collect Project and Video** copies the current edit and original recording into a new folder. Move them together. When media is missing, the editor checks beside the project before asking for its new location.
+- A local recovery draft protects unsaved edits. **File → Open Previous Version** opens the previous save for a project path on this computer as an unsaved copy.
+- Press **F1** for the searchable offline guide and captioned video tutorial.
 
 ## Keyboard Shortcuts
 

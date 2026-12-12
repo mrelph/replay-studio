@@ -455,7 +455,7 @@ describe('playVoiceClip with take pieces', () => {
         extend: vi.fn(),
       }
       ranges.push(range)
-      return { stop: range.stop, extend: range.extend, position: () => range.pos }
+      return { stop: range.stop, extend: range.extend, position: () => range.pos, setVolume: vi.fn() }
     })
     vi.mocked(decodeTakeAudio).mockReset()
     vi.mocked(decodeTakeAudio).mockResolvedValue({} as AudioBuffer)
@@ -471,7 +471,7 @@ describe('playVoiceClip with take pieces', () => {
 
   it('plays the piece range of its take recording', () => {
     playVoiceClip(piece('p', 'T', 6, 2))
-    expect(playTakeRange).toHaveBeenCalledWith('T', 6, 2, expect.any(Function))
+    expect(playTakeRange).toHaveBeenCalledWith('T', 6, 2, expect.any(Function), 1)
   })
 
   it('extends the sounding source when the next piece begins within the seam tolerance', () => {

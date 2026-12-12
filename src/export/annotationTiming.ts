@@ -29,12 +29,13 @@ export interface AnnotationTimingInput {
   fadeOut?: number
   drawIn?: number
   revealDelay?: number
+  pulse?: boolean
 }
 
-/** Whether an annotation runs on presentation time (a draw-on or a reveal delay), so hold time must be tracked for it. */
-export function hasPresentationTiming(annotation: Pick<AnnotationTimingInput, 'drawIn' | 'revealDelay'>): boolean {
-  const { drawIn, revealDelay } = annotation
-  return (drawIn !== undefined && drawIn > 0) || (revealDelay !== undefined && revealDelay > 0)
+/** Whether an annotation's animation needs to advance through holds. */
+export function hasPresentationTiming(annotation: Pick<AnnotationTimingInput, 'drawIn' | 'revealDelay' | 'pulse'>): boolean {
+  const { drawIn, revealDelay, pulse } = annotation
+  return pulse === true || (drawIn !== undefined && drawIn > 0) || (revealDelay !== undefined && revealDelay > 0)
 }
 
 export function revealElapsed(startTime: number, t: number, holdElapsed: number, revealDelay?: number, elapsed: ElapsedBetween = sourceElapsed): number {
