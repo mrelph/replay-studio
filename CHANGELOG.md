@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Home screen shortcuts, searchable season and graphics commands, and a larger play preview with loop, mute, scrubbing, keyboard navigation and a thumbnail grid.
+- Season backup review and restore with local conflict precedence, moved project reconnection and explicit recovery of interrupted background MP4 exports.
+- Timed tactical arrows, moving player highlights, labeled coverage zones and reusable sequences with two starter plays.
+
+- Coaching presentations with branded storyboards, rink diagrams, synchronized comparisons, discussion pauses and chaptered MP4 output.
+- Season production with saved drawings and commentary, named reels, individual player packages, JSON backups and a background export queue.
+
+- Season library with cross-game search, saved collections, automatic adjacent footage lookup and ordered MP4 reels with animated titles and chapters.
+- Tactical formations, editable movement keyframes, curved arrows, ghost positions, comparison overlays and local templates.
+- Player development pages with skill breakdowns, paired playback, season objectives, coaching history and printable reports.
+
 - Review, Teach, Produce and Library workspaces with saved layouts, favorite tools, a command palette and contextual graphic controls.
 - Team profiles, line assignments, smart clip collections, bulk editing and continuous clip review.
 - Player Feedback Studio with individual MP4 reels, optional PDF summaries and retry for unfinished packages.

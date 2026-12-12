@@ -1,3 +1,6 @@
+import { restoreDrawings } from './utils/restoreDrawings'
+import Season, {type Tab as SeasonTab} from './components/Season/Season'
+import { pending, useProductionStore } from './stores/productionStore'
 import { useTeamProfileStore } from './stores/teamProfileStore'
 import { restoreCoaching } from './utils/projectCoaching'
 import { useWorkspaceStore, useLayout, type Panel, type Workspace, workspaces } from './stores/workspaceStore'
@@ -13,17 +16,16 @@ import InspectorDivider from './components/Workspace/InspectorDivider'
 import CommandPalette, { type Command } from './components/Workspace/CommandPalette'
 import { Search, Clapperboard, LibraryBig, MonitorPlay, PencilRuler, PanelRight } from 'lucide-react'
 import { useGraphicsStore } from './stores/graphicsStore'
-import { loadGraphicAssets } from './utils/graphicAssets'
-import GraphicsPanel from './components/Graphics/GraphicsPanel'
+import GraphicsPanel, { type GraphicsTab } from './components/Graphics/GraphicsPanel'
 import { Palette } from 'lucide-react'
-import RecentProjects from './components/RecentProjects'
+import Home from './components/Workspace/Home'
 import { rememberProject } from './utils/recentProjects'
 import { useProjectDraft } from './hooks/useProjectDraft'
 import { useReelStore } from './stores/reelStore'
 import CameraPanel from './components/CameraPanel'
 import { useCameraStore } from './stores/cameraStore'
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { Camera, Scan, Film, FolderOpen, Save, HelpCircle, X, Layers, PenTool, Users, Download, Scissors, Snowflake } from 'lucide-react'
+import { Camera, Scan, Film, FolderOpen, Save, HelpCircle, Layers, Scissors } from 'lucide-react'
 import VideoPlayer from './components/VideoPlayer/VideoPlayer'
 import DrawingToolbar from './components/Toolbar/DrawingToolbar'
 import DrawingCanvas from './components/Canvas/DrawingCanvas'
@@ -36,7 +38,7 @@ import ReelDialog from './components/Export/ReelDialog'
 import LayerPanel from './components/LayerPanel/LayerPanel'
 import ClipPanel from './components/Clips/ClipPanel'
 import UpdateBanner from './components/UpdateBanner'
-import { Button, IconButton, Kbd, Select, ToastContainer, toast } from './components/ui'
+import { Button, IconButton, Select, ToastContainer, toast } from './components/ui'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useAudienceStream } from './hooks/useAudienceStream'
 import { useAppStore } from './stores/appStore'
@@ -53,14 +55,11 @@ import { cancelVoiceRecording } from './voice/voiceRecording'
 import { discardTake } from './voice/takeRecording'
 import { decodeTakes, stopVoice } from './voice/voicePlayback'
 import { clearTakeAudio } from './voice/takeAudio'
-import { importProjectFromJSON, deserializeFabricObject, hasProjectContent, restoreVoiceClips } from './utils/projectSerializer'
+import { importProjectFromJSON, hasProjectContent, restoreVoiceClips } from './utils/projectSerializer'
 import type { ProjectData } from './utils/projectSerializer'
 import type { Annotation } from './stores/drawingStore'
 import { ToolRegistry as _ToolRegistry } from './plugins/ToolRegistry'
 export const toolRegistry = _ToolRegistry
-import { fabric } from './lib/fabric'
-import { applyDash } from './utils/lineDash'
-import { prepareRebuiltObject } from './utils/calloutGeometry'
 
 
 interface PendingProjectLoad {
@@ -71,10 +70,6 @@ interface PendingProjectLoad {
   portable: boolean
   relinked: boolean
   targetVideoSrc: string
-}
-
-function validLighting(value: Annotation['spotlightLighting']) {
-  return value && [value.dim, value.glow].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ? value : undefined
 }
 
 function videoUrlForPath(filePath: string) {
@@ -118,12 +113,22 @@ function App() {
   /** Tags to start the reel dialog from; null when it's closed. */
   const [reelDialogTags, setReelDialogTags] = useState<string[] | null>(null)
   const [exportSelection, setExportSelection] = useState<{ ids?: string[]; name?: string }>({})
+  const [season, setSeason] = useState<SeasonTab>()
+  const jobStatus = useProductionStore(s => {
+    if (s.storageError) return 'Check export queue'
+    const active = s.jobs.find(pending)
+    if (active) return 'Export queue · ' + active.percent + '%'
+    if (s.jobs.some(job => job.status === 'interrupted')) return 'Review interrupted exports'
+    return s.jobs.some(job => job.status === 'failed') ? 'Check failed exports' : ''
+  })
   const [feedback, setFeedback] = useState(false)
   const [palette, setPalette] = useState(false)
   const { workspace, adjust, switchTo, reset } = useWorkspaceStore()
   const { panel, width } = useLayout()
   const setPanel = (panel: Panel | null) => adjust({ panel })
   const [focus, setFocus] = useState(false)
+  const [graphicsTab, setGraphicsTab] = useState<GraphicsTab>('Look')
+  useEffect(() => { setGraphicsTab('Look') }, [videoLoadId])
   const enterWorkspace = (next: Workspace) => {
     finishCalloutEdit()
     if (next === workspace) {
@@ -138,7 +143,7 @@ function App() {
   }
   const [dragOver, setDragOver] = useState(false)
 
-  const { recentFiles, addRecentFile, removeRecentFile } = useAppStore()
+  const addRecentFile = useAppStore(s => s.addRecentFile)
   const resetVideo = useVideoStore(state => state.reset)
   const setInPoint = useVideoStore(state => state.setInPoint)
   const setOutPoint = useVideoStore(state => state.setOutPoint)
@@ -299,42 +304,8 @@ function App() {
       const project = importProjectFromJSON(result.content)
       // Build every detached object before switching media. A malformed
       // annotation therefore cannot leave the user on a half-loaded project.
-      const restoredAnnotations: Annotation[] = []
-      const images = await loadGraphicAssets(project.annotations.map(a => a.fabricData))
+      const { restoredAnnotations, skippedCount } = await restoreDrawings(project)
       if (activeProjectRequestIdRef.current !== requestId) return
-      let skippedCount = 0
-      for (const serializedAnn of project.annotations) {
-        const object = deserializeFabricObject(fabric, serializedAnn.fabricData, images)
-        if (!object) {
-          skippedCount += 1
-          continue
-        }
-        // The dash pattern is derived from the flag, not saved.
-        if (serializedAnn.dashed) applyDash(object, serializedAnn.toolType, true)
-        prepareRebuiltObject(object, serializedAnn.toolType)
-        restoredAnnotations.push({
-          id: serializedAnn.id,
-          object,
-          startTime: serializedAnn.startTime,
-          endTime: serializedAnn.endTime,
-          layer: serializedAnn.layer,
-          toolType: serializedAnn.toolType,
-          fadeIn: serializedAnn.fadeIn,
-          fadeOut: serializedAnn.fadeOut,
-          drawIn: serializedAnn.drawIn,
-          revealDelay: serializedAnn.revealDelay,
-          sequenceOrder: Number.isSafeInteger(serializedAnn.sequenceOrder) && serializedAnn.sequenceOrder! >= 0 ? serializedAnn.sequenceOrder : undefined,
-          sequencePause: Number.isFinite(serializedAnn.sequencePause) && serializedAnn.sequencePause! >= 0 && serializedAnn.sequencePause! <= 10 ? serializedAnn.sequencePause : undefined,
-          baseOpacity: typeof serializedAnn.baseOpacity === 'number' && serializedAnn.baseOpacity >= 0.1 && serializedAnn.baseOpacity <= 1
-            ? serializedAnn.baseOpacity : undefined,
-          pulse: serializedAnn.pulse === true,
-          spotlightLighting: validLighting(serializedAnn.spotlightLighting),
-          dashed: serializedAnn.dashed,
-          freezeDuration: serializedAnn.freezeDuration,
-          freezeAuto: serializedAnn.freezeAuto,
-          name: serializedAnn.name,
-        })
-      }
       const portable = !!project.videoPath && !/[\\/]/.test(project.videoPath)
       let relinked = false
       if (project.videoPath && !(await window.electronAPI.registerVideo(project.videoPath)).success) {
@@ -595,6 +566,11 @@ function App() {
     setReelDialogTags(tags)
   }
   const openRange = () => { finishCalloutEdit(); setShowExport(true) }
+  const openSeason = (tab:SeasonTab = 'Games') => {
+    finishCalloutEdit()
+    videoElement?.pause()
+    setSeason(tab)
+  }
   const openFeedback = () => {
     finishCalloutEdit()
     videoElement?.pause()
@@ -610,6 +586,13 @@ function App() {
   const mainPanel = useWorkspaceStore.getInitialState().layouts[workspace].panel!
   const commands: Command[] = [
     { label: 'Open video', category: 'File', run: handleOpenFile },
+    { label: 'Season library', category: 'Library', run: () => openSeason() },
+    { label: 'Find plays across games', category: 'Season library', run: () => openSeason('Plays') },
+    { label: 'Player development and reports', category: 'Season library', run: () => openSeason('Players') },
+    { label: 'Season reel', category: 'Season library', run: () => openSeason('Reel') },
+    { label: 'Player packages and season backup restore', category: 'Season library', run: () => openSeason('Packages') },
+    { label: 'Presentation studio', category: 'Produce', run: () => openSeason('Presentation') },
+    { label: 'Export queue', category: 'Produce', run: () => openSeason('Queue') },
     { label: 'Load project', category: 'File', run: () => void handleLoadProject() },
     { label: 'Keyboard shortcuts', category: 'Help', run: () => setShowShortcuts(true) },
     { label: 'User guide', category: 'Help', run: () => window.electronAPI?.showUserGuide() },
@@ -618,6 +601,9 @@ function App() {
     for (const name of workspaces) commands.push({ label: name, category: 'Workspace', run: () => enterWorkspace(name) })
     for (const link of panelLinks) commands.push({ label: link.name, category: 'Inspector', run: () => openPanel(link.id) })
     commands.push(
+      { label: 'Tactics and animated sequences', category: 'Graphics', run: () => { openPanel('graphics'); setGraphicsTab('Tactics') } },
+      { label: 'Titles and logos', category: 'Graphics', run: () => { openPanel('graphics'); setGraphicsTab('Titles') } },
+      { label: 'Motion and timing', category: 'Graphics', run: () => { openPanel('graphics'); setGraphicsTab('Motion') } },
       { label: 'Save project', category: 'File', run: handleSaveProject },
       { label: 'Collect project', category: 'File', run: collect },
       { label: 'Mark moment', category: 'Review', run: markMoment },
@@ -764,7 +750,7 @@ function App() {
                     onToggle={closeInspector} onExportClips={openClips} onExportReel={openReel} />
                 </aside>
                 {inspector === 'graphics' && <aside aria-label="Graphics inspector" className="editor-inspector">
-                  <GraphicsPanel key={videoKey} close={closeInspector} />
+                  <GraphicsPanel key={videoKey} close={closeInspector} tab={graphicsTab} setTab={setGraphicsTab} />
                 </aside>}
                 {inspector === 'camera' && <aside aria-label="Camera inspector" className="editor-inspector">
                   <CameraPanel key={videoKey} close={closeInspector} />
@@ -773,11 +759,11 @@ function App() {
                   <LayerPanel isOpen onToggle={closeInspector} />
                 </aside>
                 {inspector === 'production' && <aside aria-label="Production inspector" className="editor-inspector">
-                  <Production close={closeInspector} feedback={openFeedback} clips={openClips} reel={openReel} range={openRange}
+                  <Production present={() => openSeason('Presentation')} close={closeInspector} feedback={openFeedback} clips={openClips} reel={openReel} range={openRange}
                     review={() => { switchTo('Review'); openPanel('clips') }} />
                 </aside>}
                 {inspector === 'library' && <aside aria-label="Library inspector" className="editor-inspector">
-                  <Library key={videoKey} close={closeInspector} collect={collect} game={file => void loadVideo(file)}
+                  <Library season={() => openSeason()} key={videoKey} close={closeInspector} collect={collect} game={file => void loadVideo(file)}
                     open={file => void handleLoadProject(undefined, file)} />
                 </aside>}
               </div>
@@ -787,84 +773,15 @@ function App() {
             </div>
           </>
         ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center py-8">
-              <div className="text-center max-w-lg w-full px-4 my-auto">
-                <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center">
-                  <Film className="w-8 h-8 text-text-tertiary" />
-                </div>
-                <h2 className="text-xl font-medium text-text-primary mb-2">
-                  Replay Studio
-                </h2>
-                <p className="text-text-tertiary mb-6">
-                  Drag and drop a video file, or click Open to start
-                </p>
-                <Button onClick={handleOpenFile} size="lg">
-                  Open Video File
-                </Button>
-
-                <RecentProjects open={file => void handleLoadProject(undefined, file)} />
-                {/* Feature cards */}
-                <div className="grid grid-cols-2 gap-3 mt-8">
-                  {[
-                    { icon: PenTool, title: 'Draw & Annotate', desc: 'Freehand, arrows, shapes, and text overlays' },
-                    { icon: Users, title: 'Highlight Players', desc: 'Spotlight and magnifier to focus attention' },
-                    { icon: Download, title: 'Export Clips', desc: 'Mark clips across a game; export each with drawings burned in' },
-                    { icon: Snowflake, title: 'Freeze & Slow-Mo', desc: 'Hold on key moments, step frame by frame' },
-                  ].map(({ icon: Icon, title, desc }) => (
-                    <div
-                      key={title}
-                      className="flex items-start gap-3 p-3 bg-surface-elevated border border-border-subtle rounded-lg text-left"
-                    >
-                      <div className="p-2 rounded-lg bg-accent/10 text-accent flex-shrink-0">
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-medium text-text-primary">{title}</div>
-                        <div className="text-xs text-text-tertiary mt-0.5">{desc}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Recent files */}
-                {recentFiles.length > 0 && (
-                  <div className="mt-8">
-                    <h3 className="text-sm font-medium text-text-tertiary mb-3">Recent Files</h3>
-                    <div className="space-y-1">
-                      {recentFiles.slice(0, 5).map((file) => (
-                        <div
-                          key={file.path}
-                          className="flex items-center gap-2 px-3 py-2 bg-surface-elevated hover:bg-surface-sunken border border-border-subtle rounded-lg cursor-pointer group transition-colors"
-                          onClick={() => {
-                            void loadVideo(file.path)
-                          }}
-                        >
-                          <Film className="w-4 h-4 text-text-disabled flex-shrink-0" />
-                          <span className="text-sm text-text-secondary truncate flex-1 text-left">{file.name}</span>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              removeRecentFile(file.path)
-                            }}
-                            className="p-1 opacity-0 group-hover:opacity-100 hover:bg-error-subtle rounded text-text-tertiary hover:text-error transition-all"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <p className="text-text-disabled text-sm mt-6">
-                  Press <Kbd>?</Kbd> for keyboard shortcuts
-                </p>
-              </div>
-            </div>
+          <Home season={openSeason} video={file => file ? void loadVideo(file) : void handleOpenFile()}
+            project={file => void handleLoadProject(undefined, file)} commands={() => setPalette(true)} shortcuts={() => setShowShortcuts(true)}/>
           )}
       </div>
 
       {/* Modals */}
+      {jobStatus && !season && <button className="fixed bottom-3 right-4 z-40 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-text shadow-lg"
+        onClick={() => openSeason('Queue')}>{jobStatus}</button>}
+      {season && <Season initial={season} close={() => setSeason(undefined)} open={file => void handleLoadProject(undefined, file)} />}
       {palette && <CommandPalette commands={commands} close={() => setPalette(false)} />}
       {feedback && videoSrc && <FeedbackDialog videoSrc={videoSrc} onClose={() => setFeedback(false)} />}
       {showShortcuts && (

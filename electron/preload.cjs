@@ -120,7 +120,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
   onClipEncodeProgress: (callback) => {
-    ipcRenderer.on('clip:encodeProgress', (_, progress) => callback(progress));
+    const listener = (_, progress) => callback(progress);
+    ipcRenderer.on('clip:encodeProgress', listener);
+    return () => ipcRenderer.removeListener('clip:encodeProgress', listener);
   },
   removeClipEncodeProgressListener: () => {
     ipcRenderer.removeAllListeners('clip:encodeProgress');
@@ -159,6 +161,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   createFeedbackFolder: (folder) => ipcRenderer.invoke('feedback:createFolder', folder),
   exportFeedbackSummary: (request) => ipcRenderer.invoke('feedback:summary', request),
+  beginProduction: () => ipcRenderer.invoke('production:begin'),
+  productionPart: (id) => ipcRenderer.invoke('production:part', id),
+  releaseProduction: (id, keep) => ipcRenderer.invoke('production:release', id, keep),
+  exportSeasonReel: (request) => ipcRenderer.invoke('season:exportReel', request),
+  cancelSeasonReel: (id) => ipcRenderer.invoke('season:cancelReel', id),
+  onSeasonReelProgress: (callback) => {
+    const listener = (_, progress) => callback(progress);
+    ipcRenderer.on('season:reelProgress', listener);
+    return () => ipcRenderer.removeListener('season:reelProgress', listener);
+  },
   cancelFeedbackSummary: (jobId) => ipcRenderer.invoke('feedback:cancelSummary', jobId),
   onReelProgress: (callback) => {
     ipcRenderer.on('reel:progress', (_, progress) => callback(progress));
@@ -180,6 +192,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   createPlaybackProxy: (file, id) => ipcRenderer.invoke('video:createProxy', file, id),
   cancelMediaPreview: id => ipcRenderer.invoke('video:cancelPreview', id),
   releasePlaybackProxy: id => ipcRenderer.invoke('video:releaseProxy', id),
+  seasonProjects: (action, file) => ipcRenderer.invoke('library:projects', action, file),
+  seasonGame: (file, locate) => ipcRenderer.invoke('library:game', file, locate),
+  reconnectSeasonProject: (id, clipIds) => ipcRenderer.invoke('library:reconnect', id, clipIds),
   recentProjects: () => ipcRenderer.invoke('project:recent'),
   projectHistory: (file, remove) => ipcRenderer.invoke('project:history', file, remove),
   openRecentProject: file => ipcRenderer.invoke('project:openRecent', file),

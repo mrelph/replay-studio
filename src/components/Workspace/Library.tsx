@@ -9,10 +9,11 @@ interface Props {
   open: (path?: string) => void
   game: (path: string) => void
   close: () => void
+  season: () => void
   collect: () => void
 }
 
-export default function Library({ open, game, close, collect }: Props) {
+export default function Library({ open, game, close, collect, season }: Props) {
   const [teams, setTeams] = useState(true)
   const files = useAppStore(s => s.recentFiles)
   const remove = useAppStore(s => s.removeRecentFile)
@@ -22,6 +23,7 @@ export default function Library({ open, game, close, collect }: Props) {
         <h2 className="font-semibold text-sm">Library</h2>
         <IconButton size="sm" aria-label="Close library" onClick={close}><X size={16} /></IconButton>
       </div>
+      <Button className="w-full" size="sm" onClick={season}><Film size={15}/>Season library</Button>
       <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-surface-sunken">
         <Button size="sm" aria-pressed={teams} variant={teams ? 'primary' : 'ghost'} onClick={() => setTeams(true)}>Team profiles</Button>
         <Button size="sm" aria-pressed={!teams} variant={teams ? 'ghost' : 'primary'} onClick={() => setTeams(false)}>Games & projects</Button>

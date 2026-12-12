@@ -54,9 +54,18 @@ With dependencies installed and `ffprobe` on the path, build the production bund
 
 ```sh
 npx vite build
-for check in studio graphics profiles smart coaching feedback; do
+for check in studio graphics profiles smart coaching feedback season presentation tactics recovery; do
   env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron "scripts/validate-$check.cjs" || exit 1
 done
 ```
 
 The checks exercise editing, rendered graphics, team switching, filtered clip review, workspace layouts, project recovery of coaching data, individual MP4 and PDF output, cancellation and retry. Use the full-game benchmark above to check long recordings separately.
+
+The season check adds two saved games with identical clip IDs, restores a collection, plays synchronized clips, tracks a player objective and exports a reordered reel. The tactics check saves and reopens a comparison and measures a moving player’s position in three decoded MP4 frames.
+
+The presentation check builds a six-slide, two-game storyboard and verifies branding, diagram edits, drag and keyboard order, 1080p preview and discussion pauses. The season check additionally decodes distinct drawing colors and narration frequencies from projects with matching recording IDs, downloads a JSON backup and cancels and retries a queued player video.
+
+
+The recovery check runs at 800 × 600 in a fresh profile. It opens Find plays, loops a cut, switches views, saves a reel, downloads a backup, removes and moves a temporary project, cancels one restore, confirms another and reconnects the moved game. It pauses an active player export via the Reload menu, confirms no automatic restart, then resumes it and verifies a single output file and an empty recovery queue.
+
+The tactics check also saves and reloads a sequence with a player pulse, passing lane and coverage zone. It samples both clip and season MP4s to verify that the arrow extends and the zone appears and fades at the same times.

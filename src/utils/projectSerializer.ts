@@ -423,7 +423,7 @@ function generateImportedClipId(): string {
  * gets `tags: []`/`notes: ''` defaults. Non-string tag entries are dropped
  * and the remainder run through the same normalization live edits use.
  */
-function sanitizeClips(raw: unknown): Clip[] {
+export function sanitizeClips(raw: unknown): Clip[] {
   if (!Array.isArray(raw)) return []
 
   const result: Clip[] = []

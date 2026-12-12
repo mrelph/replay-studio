@@ -118,7 +118,7 @@ async function renderCardPart(
     void api.clipEncodeCancel(jobId)
   }
   signal.addEventListener('abort', onAbort)
-  api.onClipEncodeProgress((evt) => {
+  const unsubscribe = api.onClipEncodeProgress((evt) => {
     if (evt.jobId === jobId) onPercent(evt.percent)
   })
   try {
@@ -134,7 +134,8 @@ async function renderCardPart(
     })
   } finally {
     signal.removeEventListener('abort', onAbort)
-    api.removeClipEncodeProgressListener()
+    if (unsubscribe) unsubscribe()
+    else api.removeClipEncodeProgressListener()
   }
 }
 

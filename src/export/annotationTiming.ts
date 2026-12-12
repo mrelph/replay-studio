@@ -48,10 +48,10 @@ export function isRevealDue(startTime: number, t: number, holdElapsed: number, r
   return Math.max(0, elapsed(startTime, t)) + holdElapsed >= revealDelay - 1e-6
 }
 
-export function revealFraction(elapsed: number, drawIn: number | undefined): number {
+export function revealFraction(elapsed: number, drawIn: number | undefined, toolType?: string): number {
   if (drawIn === undefined || !(drawIn > 0)) return 1
   const x = Math.min(1, Math.max(0, elapsed / drawIn))
-  return 1 - Math.pow(1 - x, 3)
+  return toolType === 'tactical-play' ? x : 1 - Math.pow(1 - x, 3)
 }
 
 export interface AnnotationTimingState {

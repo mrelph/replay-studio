@@ -85,13 +85,18 @@ export function computeFrameSignature(
     const { visible, opacity } = annotationStateAt(annotation, t, elapsed, holdElapsed)
     if (!visible || opacity <= 0) continue
     if (!isRevealDue(annotation.startTime, t, holdElapsed, annotation.revealDelay, elapsed)) continue
-    const noReveal = annotation.toolType !== undefined && revealKind(annotation.toolType) === 'none'
+    const tactical = annotation.toolType === 'tactical-play'
+    const noReveal = !tactical && annotation.toolType !== undefined && revealKind(annotation.toolType) === 'none'
     const shownFor = revealElapsed(annotation.startTime, t, holdElapsed, annotation.revealDelay, elapsed)
     const fraction =
-      noReveal || revealSteps <= 1 ? 1 : revealFraction(shownFor, annotation.drawIn)
-    const revealBucket = fraction >= 1 ? revealSteps : Math.floor(fraction * revealSteps)
+      noReveal || revealSteps <= 1 ? 1 : revealFraction(shownFor, annotation.drawIn, annotation.toolType)
+    // Give keyframes up to 30 samples per second, retaining the overlay budget fallback.
+    const steps = tactical && revealSteps > 1
+      ? Math.min(20 * revealSteps, Math.max(revealSteps, Math.ceil((annotation.drawIn ?? 0) * 30)))
+      : revealSteps
+    const revealBucket = fraction >= 1 ? steps : Math.floor(fraction * steps)
     const pulse = revealSteps <= 1 ? 0 : Math.round(annotationPulseAt(annotation, shownFor) * revealSteps) / revealSteps
-    states.push({ id: annotation.id, opacityBucket: quantizeOpacity(opacity), revealBucket, revealSteps, ...(pulse > 0 ? { pulse } : {}) })
+    states.push({ id: annotation.id, opacityBucket: quantizeOpacity(opacity), revealBucket, revealSteps: steps, ...(pulse > 0 ? { pulse } : {}) })
   }
   states.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return states

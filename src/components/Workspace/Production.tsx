@@ -6,6 +6,7 @@ import { useReelStore } from '@/stores/reelStore'
 import { useVoiceStore } from '@/stores/voiceStore'
 
 interface Props {
+  present: () => void
   feedback: () => void
   reel: () => void
   clips: () => void
@@ -13,7 +14,7 @@ interface Props {
   close: () => void
   review: () => void
 }
-export default function Production({ feedback, reel, clips, range, close, review }: Props) {
+export default function Production({ present, feedback, reel, clips, range, close, review }: Props) {
   const library = useClipStore(s => s.clips)
   const roster = useCoachingStore(s => s.roster)
   const reels = useReelStore(s => s.reels)
@@ -21,6 +22,7 @@ export default function Production({ feedback, reel, clips, range, close, review
   const tags = new Set(library.flatMap(clip => clip.tags.map(tag => tag.toLowerCase())))
   const tagged = roster.filter(player => tags.has(player.tag.toLowerCase())).length
   const options = [
+    { title: 'Presentation studio', detail: 'Build a film session with chapters, diagrams and discussion pauses.', icon: Clapperboard, run: present },
     { title: 'Player feedback', detail: tagged ? 'Build individual reels and illustrated coaching notes.' : 'Tag clips with roster players to group their plays.', icon: Users, run: feedback },
     { title: 'Reel builder', detail: 'Order plays, add title cards and preview a sequence.', icon: Clapperboard, run: reel },
     { title: 'Export clips', detail: 'Save plays as separate files, with optional editable copies.', icon: Scissors, run: clips },
@@ -36,7 +38,7 @@ export default function Production({ feedback, reel, clips, range, close, review
     </div>
     <div className="space-y-2">
       {options.map(({ title, detail, icon: Icon, run }) =>
-        <button key={title} onClick={run} disabled={!library.length && run !== range} aria-label={title}
+        <button key={title} onClick={run} disabled={!library.length && run !== range && run !== present} aria-label={title}
           className="group w-full flex items-center gap-3 p-3 border border-border-subtle rounded-lg text-left enabled:hover:border-accent disabled:opacity-50 transition-colors">
           <Icon size={19} className="text-accent shrink-0" />
           <span className="flex-1"><strong className="text-sm">{title}</strong>

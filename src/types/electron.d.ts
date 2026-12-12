@@ -1,5 +1,6 @@
 import type { MediaWaveformResult, PlaybackProxyResult } from './mediaPreview'
 import type { FeedbackFolderResult, FeedbackSummaryRequest, FeedbackSummaryResult } from './feedback'
+import type { SeasonReelProgress, SeasonReelRequest, SeasonReelResult } from './seasonExport'
 import type {
   VideoProbe,
   ClipEncodeStartOptions,
@@ -113,7 +114,7 @@ export interface ElectronAPI {
   clipEncodeRun: (jobId: string, payload: ClipEncodeRunOptions) => Promise<ClipExportResult>
   clipEncodeCancel: (jobId: string) => Promise<void>
   /** Real-time percent (0-100) while an encode job runs; jobId lets a caller ignore events for other jobs. */
-  onClipEncodeProgress: (callback: (progress: ClipEncodeProgressEvent) => void) => void
+  onClipEncodeProgress: (callback: (progress: ClipEncodeProgressEvent) => void) => (() => void) | void
   removeClipEncodeProgressListener: () => void
 
   // Highlight reel (see docs/REEL_PLAN.md)
@@ -131,12 +132,21 @@ export interface ElectronAPI {
   createFeedbackFolder: (folder: string) => Promise<FeedbackFolderResult>
   exportFeedbackSummary: (request: FeedbackSummaryRequest) => Promise<FeedbackSummaryResult>
   cancelFeedbackSummary: (jobId: string) => Promise<void>
+  beginProduction: () => Promise<string>
+  productionPart: (id: string) => Promise<string>
+  releaseProduction: (id: string, keep?: boolean) => Promise<void>
+  exportSeasonReel: (request: SeasonReelRequest) => Promise<SeasonReelResult>
+  cancelSeasonReel: (id: string) => Promise<void>
+  onSeasonReelProgress: (callback: (progress: SeasonReelProgress) => void) => () => void
 
   // Project save/load
   getSourceWaveform: (file: string, id: string) => Promise<MediaWaveformResult>
   createPlaybackProxy: (file: string, id: string) => Promise<PlaybackProxyResult>
   cancelMediaPreview: (id: string) => Promise<void>
   releasePlaybackProxy: (id: string) => Promise<void>
+  seasonProjects: (action: 'list' | 'recent' | 'add' | 'remove', file?: string) => Promise<string[]>
+  seasonGame: (id: string, locate?: boolean) => Promise<{json: string, source: string, projectPath: string} | null>
+  reconnectSeasonProject: (id: string, clipIds: string[]) => Promise<string | null>
   recentProjects: () => Promise<string[]>
   projectHistory: (file: string, remove?: boolean) => Promise<string | null>
   openRecentProject: (file: string) => Promise<boolean>

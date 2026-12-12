@@ -1,3 +1,4 @@
+import { applyTacticsMotion } from '@/utils/tacticsFabric'
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import { useVideoStore } from '@/stores/videoStore'
 import { useDrawingStore } from '@/stores/drawingStore'
@@ -64,6 +65,7 @@ export function useLiveReveal(canvasRef: RefObject<fabric.Canvas | null>, videoE
           annotation.object.visible = visible
           annotation.object.opacity = opacity
           stripReveal(annotation.object)
+          if (annotation.toolType === 'tactical-play') applyTacticsMotion(annotation.object, 0)
           applyAnnotationMotion(annotation.object, annotation, 0)
         }
         canvasRef.current?.requestRenderAll()
@@ -111,7 +113,9 @@ export function useLiveReveal(canvasRef: RefObject<fabric.Canvas | null>, videoE
           const opacity = state.opacity
           annotation.object.visible = visible
           annotation.object.opacity = opacity
-          applyReveal(annotation.object, annotation.toolType, fraction, { dashed: annotation.dashed })
+          if (annotation.toolType === 'tactical-play') {
+            if (applyTacticsMotion(annotation.object, fraction)) changed = true
+          } else applyReveal(annotation.object, annotation.toolType, fraction, { dashed: annotation.dashed })
           if (applyAnnotationMotion(annotation.object, annotation, visible ? pulse ?? 0 : 0)) changed = true
           const last = applied.get(annotation.id)
           if (!last || last.object !== annotation.object || last.visible !== visible || last.opacity !== opacity || last.fraction !== fraction || fraction < 1) {

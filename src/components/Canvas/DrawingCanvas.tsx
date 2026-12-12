@@ -11,6 +11,7 @@ import { STAY_TOOL_TYPES, stayTiming } from '@/utils/stayPreset'
 import { annotationStateAt } from '@/export/annotationTiming'
 import { applyAnnotationMotion, DEFAULT_SPOTLIGHT_LIGHTING } from '@/export/annotationMotion'
 import { stripReveal } from '@/export/reveal'
+import { applyTacticsMotion } from '@/utils/tacticsFabric'
 import { elapsedFor, useLiveReveal, useSpeedSteps } from '@/hooks/useLiveReveal'
 import { shadowForStyle } from '@/utils/annotationStyle'
 import { textFormatProps } from '@/utils/textFormat'
@@ -436,6 +437,7 @@ export default function DrawingCanvas({ videoElement }: DrawingCanvasProps) {
       annotation.object.visible = visible
       annotation.object.opacity = opacity
       stripReveal(annotation.object)
+      if (annotation.toolType === 'tactical-play') applyTacticsMotion(annotation.object, 0)
       applyAnnotationMotion(annotation.object, annotation, 0)
     })
 

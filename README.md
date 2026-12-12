@@ -15,6 +15,22 @@ Replay Studio is an Electron app. Load a video, draw on it, cut clips, and expor
 
 Save the project to keep its team snapshot and all players’ notes. Share only the relevant exported files with each player. See **Help → User Guide** for step-by-step instructions.
 
+## Season library
+
+The home screen opens common season tasks directly. With a game open, use **Cmd+K** on Mac or **Ctrl+K** on Windows and Linux to find season tools, tactical sequences, titles and motion controls.
+
+Use **Season library → Add games** to index saved projects. Reuse the same team profile and roster tags across games. **Plays** searches across projects and saves filter collections. Choose a thumbnail to preview the source cut, loop it or move between plays with Up and Down. Switch to **Wide preview** for more room or **Grid** to compare thumbnails. **Players** groups film, objectives and progress by team, season and player. Reports download as printable HTML. Game details, season collections, reel order and development journals are local to this computer.
+
+**Reel** exports up to 400 plays as a 1080p30 MP4. Select saved drawings or narration to include project timing, camera moves and the chosen overlays or audio. Disable both for clean source cuts. Save and load named selections in **Packages**.
+
+**Presentation** combines game clips, comparisons, branded slides, tactical diagrams and discussion prompts. Drag slide grips or use Up and Down to reorder. Save the storyboard locally and choose **Present** for interactive playback. Space resumes a paused discussion. **Export MP4** creates a chaptered video with timed cards. Comparisons use the shorter clip and left audio.
+
+**Packages** queues player videos and downloads optional printable reports. **Queue** tracks jobs while the library is closed and lets you cancel or retry them. Choose **Pause exports** before closing to leave unfinished MP4 jobs in the queue. After reopening, **Resume export** checks the saved cuts and sources, then restarts that job from the beginning. Check your destination for completed files after an unexpected shutdown. Temporary previews end with the session.
+
+In **Packages**, download a season backup as JSON. Keep the original projects and media separately. **Restore season backup** previews the games, collections, reels, tactical sequences, presentations, profiles and journals before merging them. Local entries take precedence over conflicts. In **Games**, use **Reconnect project** to approve each missing file and retain its original reel and storyboard references. Use **Locate video** if the recording also moved.
+
+Open **Graphics → Tactics** on a paused frame to animate a formation. Scrub and drag to set keyframes. Time a curved arrow, pressure arrow or passing lane, highlight a moving marker with a ring or pulse and label a coverage zone. **Load sequence** includes two starters. **Save sequence** keeps the cues, both scenes and the selected output mode. **Add play** applies it to a freeze frame.
+
 ## Broadcast graphics
 
 Open **Graphics → Look** to choose Broadcast, Coaching or Minimal. Pick colors, add a team name and upload a logo. **Apply look** can style future drawings, restyle the project while preserving drawing colors, or recolor existing drawings. One Undo restores the previous look.

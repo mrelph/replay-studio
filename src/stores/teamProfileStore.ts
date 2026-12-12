@@ -9,8 +9,8 @@ import { readRoster, type RosterPlayer } from '@/utils/rosterImport'
 export const MAX_TEAM_NAME = 48
 export const MAX_GAME_FIELD = 80
 export const MAX_LINEUP_GROUPS = 12
-const MAX_PROFILES = 12
-const STORAGE_KEY = 'replay-studio-team-profiles'
+export const MAX_PROFILES = 12
+export const TEAM_PROFILES_STORAGE = 'replay-studio-team-profiles'
 
 export type LineupCategory = 'forwardLines' | 'defensivePairs'
 export const LINEUP_SLOTS: Record<LineupCategory, readonly string[]> = {
@@ -92,7 +92,7 @@ export function readTeamProfile(raw: unknown): TeamProfile | undefined {
 
 function readSavedProfiles(): TeamProfile[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
+    const raw: unknown = JSON.parse(localStorage.getItem(TEAM_PROFILES_STORAGE) ?? '[]')
     if (Array.isArray(raw)) {
       const profiles = new Map<string, TeamProfile>()
       for (const value of raw) {
@@ -158,7 +158,7 @@ export const useTeamProfileStore = create<TeamProfileState>((set, get) => {
 
   function writeSavedProfiles(savedProfiles: TeamProfile[]) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedProfiles))
+      localStorage.setItem(TEAM_PROFILES_STORAGE, JSON.stringify(savedProfiles))
       set({ savedProfiles })
     } catch {
       return 'Could not save the team library. Check available storage and try again.'

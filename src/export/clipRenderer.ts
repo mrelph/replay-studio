@@ -1,3 +1,4 @@
+import { applyTacticsMotion } from '@/utils/tacticsFabric'
 import { useCameraStore } from '@/stores/cameraStore'
 import { fabric } from '@/lib/fabric'
 import type { Annotation } from '@/stores/drawingStore'
@@ -31,6 +32,8 @@ export interface RenderClipOptions {
   speedRegions?: SpeedRegionLike[]
   /** Voice clips from `useVoiceStore`; frozen ones lengthen their frame's hold, and MP4 mixes them in. */
   voiceClips?: VoiceClip[]
+  onDuration?: (seconds: number) => void
+  getAudio?: (key: string) => Blob | undefined
   voiceDuck?: VoiceDuck
   audioMix?: AudioMixLevels
   camera?: CameraKey[]
@@ -98,7 +101,8 @@ async function renderSpanRgba(
     } else {
       clone.visible = true
       clone.opacity = state.opacityBucket
-      if (toolType !== 'magnifier') applyReveal(clone, toolType, state.revealBucket / state.revealSteps, { dashed })
+      if (toolType === 'tactical-play') applyTacticsMotion(clone, state.revealBucket / state.revealSteps)
+      else if (toolType !== 'magnifier') applyReveal(clone, toolType, state.revealBucket / state.revealSteps, { dashed })
       applyAnnotationMotion(clone, annotation, state.pulse ?? 0)
     }
   }
@@ -146,8 +150,9 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
   if (voiceError) return { success: false, error: voiceError }
 
   const { segments, frameCount } = buildOutputTimeline(clip, freezes, fps, speedSteps, probe.fps)
+  opts.onDuration?.(frameCount / fps)
   const voice = format === 'mp4' && voiceClips.length > 0 && opts.audioMix?.narration !== 0
-    ? await buildVoiceMix(placeVoice(segments, clip, voiceClips, probe.fps, { freezes, speedSteps }), opts.voiceDuck ?? 'low')
+    ? await buildVoiceMix(placeVoice(segments, clip, voiceClips, probe.fps, { freezes, speedSteps }), opts.voiceDuck ?? 'low', opts.getAudio)
     : undefined
 
   if (signal.aborted) return { success: false, error: 'Cancelled' }
@@ -177,7 +182,7 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
     // Rendering PNGs is the first ~5%; ffmpeg's own -progress reporting fills the rest.
     onProgress(Math.min(100, 5 + Math.round(evt.percent * 0.95)))
   }
-  window.electronAPI.onClipEncodeProgress(handleProgress)
+  const unsubscribe = window.electronAPI.onClipEncodeProgress(handleProgress)
 
   let staticCanvas: fabric.StaticCanvas | null = null
 
@@ -281,7 +286,8 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
     return { success: false, error: err instanceof Error ? err.message : 'Export failed' }
   } finally {
     signal.removeEventListener('abort', onAbort)
-    window.electronAPI.removeClipEncodeProgressListener()
+    if (unsubscribe) unsubscribe()
+    else window.electronAPI.removeClipEncodeProgressListener()
     staticCanvas?.dispose()
   }
 }

@@ -10,6 +10,7 @@ import { applyGraphics } from '@/utils/projectGraphics'
 import { importLogo } from '@/utils/graphicAssets'
 import Titles from './Titles'
 import Motion from './Motion'
+import TacticsPanel from '@/components/Tactics/TacticsPanel'
 
 const savedKey = 'replay-studio-saved-kits'
 function readTeams(): GraphicsKit[] {
@@ -113,15 +114,19 @@ function Look({ kit, change }: { kit: GraphicsKit; change: (kit: GraphicsKit) =>
   </div>
 }
 
-export default function GraphicsPanel({ close }: { close: () => void }) {
+export type GraphicsTab = 'Look' | 'Titles' | 'Motion' | 'Tactics' | 'Edit'
+export default function GraphicsPanel({ close, tab, setTab }: {
+  close: () => void
+  tab: GraphicsTab
+  setTab: (tab: GraphicsTab) => void
+}) {
   const kit = useGraphicsStore(s => s.kit)
   const [draft, change] = useState(kit)
   const selected = useDrawingStore(s => s.annotations.find(a => a.id === s.selectedAnnotationId))
   const { updateAnnotation, removeAnnotation } = useDrawingStore.getState()
-  const [tab, setTab] = useState<'Look' | 'Titles' | 'Motion' | 'Edit'>('Look')
   useEffect(() => {
-    if (!selected) setTab(t => t === 'Edit' ? 'Look' : t)
-  }, [selected])
+    if (!selected && tab === 'Edit') setTab('Look')
+  }, [selected, tab, setTab])
   useEffect(() => change(kit), [kit])
   return <section className="w-full flex flex-col min-h-0 flex-1 bg-surface-elevated border-l border-border-subtle text-xs text-text-secondary">
     <div className="p-3 pb-2 space-y-2">
@@ -129,9 +134,9 @@ export default function GraphicsPanel({ close }: { close: () => void }) {
         <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary"><Palette size={16} /> Graphics</h2>
         <IconButton size="sm" onClick={close} aria-label="Close graphics"><X size={16}/></IconButton>
       </div>
-      <div className={'grid bg-surface-sunken p-1 rounded-lg ' + (selected ? 'grid-cols-4' : 'grid-cols-3')}>
-        {(['Look','Titles','Motion','Edit'] as const).filter(t => t !== 'Edit' || selected).map(t => <Button key={t} size="sm" variant={tab === t ? 'primary' : 'ghost'}
-          aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</Button>)}
+      <div className={'grid bg-surface-sunken p-1 rounded-lg ' + (selected ? 'grid-cols-5' : 'grid-cols-4')}>
+        {(['Look','Titles','Motion','Tactics','Edit'] as const).filter(t => t !== 'Edit' || selected).map(t => <Button key={t} size="sm" variant={tab === t ? 'primary' : 'ghost'}
+          className="!px-1" aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</Button>)}
       </div>
     </div>
     <div key={tab} className="flex-1 overflow-y-auto min-h-0 px-3 pt-1 pb-3">
@@ -141,8 +146,9 @@ export default function GraphicsPanel({ close }: { close: () => void }) {
         <span className="ml-auto shrink-0">Edit properties →</span>
       </button>}
       {tab !== 'Look' && draft !== kit && <p className="mb-3">Apply your changes in Look to use them here.</p>}
-      {tab === 'Look' ? <Look kit={draft} change={change} /> : tab === 'Titles' ? <Titles /> : tab === 'Edit' && selected ?
+      {tab === 'Look' ? <Look kit={draft} change={change} /> : tab === 'Titles' ? <Titles /> : tab === 'Tactics' ? <TacticsPanel selected={selected} /> : tab === 'Edit' && selected ?
         <div className="graphic-properties">
+          {selected.toolType === 'tactical-play' && <Button size="sm" variant="secondary" onClick={() => setTab('Tactics')}>Edit tactical play</Button>}
           {readGraphicTitle(selected.object) && <Button size="sm" variant="secondary" onClick={() => setTab('Titles')}>Edit title or logo</Button>}
           <AnnotationDetails key={selected.id} annotation={selected}
             onUpdate={updates => updateAnnotation(selected.id, updates)} onUpdateAnnotation={updateAnnotation}

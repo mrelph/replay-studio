@@ -1,6 +1,12 @@
+import { ProductionFiles } from './productionFiles'
+import { randomUUID } from 'node:crypto'
+import { SeasonLibrary } from './seasonLibrary'
 import { ProjectFiles, adjacentVideo, collectProject, isProject, replaceFile } from './projectFiles'
 import { MediaPreviewJobs } from './mediaPreview'
 import { exportFeedbackSummary, validFeedbackSummary } from './feedbackSummary'
+import { encodeSeasonReel, validSeasonReelRequest } from './seasonExport'
+import type { SeasonReelResult } from '../src/types/seasonExport'
+import { sanitizeFilenameComponent } from '../src/export/clipFilename'
 import { app, BrowserWindow, ipcMain, dialog, Menu, protocol, screen, shell, systemPreferences, type WebContents } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import path from 'path'
@@ -110,6 +116,12 @@ const authorizedExportFolders = new Set<string>()
 const EXPORT_WRITE_EXTENSIONS = new Set(['mp4', 'gif', 'rsproj', 'json', 'csv'])
 const feedbackFolders = new Set<string>()
 const feedbackJobs = new Map<string, AbortController>()
+const seasonJobs = new Map<string, AbortController>()
+const pausedSeasonJobs = new WeakSet<AbortController>()
+const seasonEncodes = new Set<Promise<SeasonReelResult>>()
+const seasonOutputs = new Set<string>()
+const productionFiles = new ProductionFiles(app.getPath('temp'))
+let seasonQuitPending = false
 
 /**
  * The single place local-video URLs are decoded. Accepts the current
@@ -396,10 +408,27 @@ function resetProjectClose() {
   pendingProjectClose = null
 }
 
+// Let the user pause active encodes before closing or reloading the renderer.
+let abandoningQueue = false
+function keepExporting() {
+  const window = liveMainWindow()
+  if (!window || window.webContents.isCrashed() || abandoningQueue || !productionFiles.active) return false
+  const answer = dialog.showMessageBoxSync(window, {
+    type: 'warning', buttons: ['Keep exporting', 'Pause exports'],
+    defaultId: 0, cancelId: 0, message: 'Season exports are still running.',
+    detail: 'Unfinished MP4 exports will be available to resume when you return. Temporary previews end when you leave.',
+  })
+  if (answer === 0) return true
+  abandoningQueue = true
+  seasonJobs.forEach((job) => pausedSeasonJobs.add(job))
+  return false
+}
+
 function reloadMainWindow(ignoreCache: boolean) {
   const window = liveMainWindow()
   if (!window) return
   const reload = () => {
+    if (keepExporting()) return
     if (ignoreCache) window.webContents.reloadIgnoringCache()
     else window.webContents.reload()
   }
@@ -500,12 +529,17 @@ function createWindow() {
 
   const window = mainWindow
   const owner = window.webContents.id
-  const stopPreviews = () => { void mediaJobs.cancelOwner(owner) }
+  const stopPreviews = () => {
+    abandoningQueue = false
+    void mediaJobs.cancelOwner(owner)
+    seasonJobs.forEach(job => job.abort())
+    void productionFiles.clear(file => registeredVideoPaths.delete(file)).catch(console.warn)
+  }
   window.webContents.on('render-process-gone', stopPreviews)
   window.webContents.on('did-navigate', stopPreviews)
   window.on('closed', stopPreviews)
   window.on('close', (event) => {
-    if (deferDirtyProjectAction(() => window.close())) event.preventDefault()
+    if (deferDirtyProjectAction(() => window.close()) || keepExporting()) event.preventDefault()
   })
   window.webContents.on('did-navigate', resetProjectClose)
   window.webContents.on('render-process-gone', resetProjectClose)
@@ -663,6 +697,8 @@ function createWindow() {
     void cancelAllClipEncodeJobs()
     void cancelAllReelJobs()
     feedbackJobs.forEach((job) => job.abort())
+    seasonJobs.forEach((job) => job.abort())
+    seasonOutputs.clear()
     feedbackFolders.clear()
     mainWindow = null
   })
@@ -808,6 +844,97 @@ ipcMain.handle('file:read', async (_, filePath: string) => {
   }
 })
 
+const seasonLibrary = new SeasonLibrary(app.getPath('userData'))
+ipcMain.handle('library:projects', async (event, action: string, file?: string) => {
+  if (!isFromProjectEditor(event)) throw new Error('Open the project editor first.')
+  if (action === 'remove' && typeof file === 'string') return seasonLibrary.update([], file)
+  if (action === 'list') return seasonLibrary.list()
+  let paths: string[]
+  if (action === 'recent') paths = await projects.recent()
+  else if (action === 'add') {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Add games to season library', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Replay Studio projects', extensions: ['rsproj', 'json'] }],
+    })
+    paths = result.canceled ? [] : result.filePaths
+  } else throw new Error('Unknown library action')
+  const valid: string[] = []
+  for (const candidate of paths) {
+    const real = await canonicalize(candidate)
+    if (real && isProject(await fsp.readFile(real, 'utf8'))) valid.push(real)
+  }
+  if (paths.length && !valid.length) throw new Error('No readable Replay Studio projects found.')
+  return seasonLibrary.update(valid)
+})
+
+ipcMain.handle('library:reconnect', async (event, id: unknown, expectedClips: unknown) => {
+  if (!isFromProjectEditor(event) || typeof id !== 'string' || id.length > 4096 || id.includes('\0') ||
+      (!path.posix.isAbsolute(id) && !path.win32.isAbsolute(id))) {
+    throw new Error('Invalid season project reference.')
+  }
+  const picked = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Reconnect season project', buttonLabel: 'Select project', properties: ['openFile'],
+    filters: [{ name: 'Replay Studio projects', extensions: ['rsproj', 'json'] }],
+  })
+  if (picked.canceled) return null
+  const file = await canonicalize(picked.filePaths[0])
+  if (!file || !(await fsp.stat(file)).isFile()) throw new Error('Choose a readable Replay Studio project.')
+  const content = await fsp.readFile(file, 'utf8')
+  if (!isProject(content)) throw new Error('Choose a valid Replay Studio project.')
+  const data = JSON.parse(content)
+  const ids = new Set(Array.isArray(data.clips) ? data.clips.map((clip: { id?: unknown } | null) => clip?.id) : [])
+  const expected = Array.isArray(expectedClips) ? expectedClips : []
+  const missing = expected.filter((clip: unknown) => !ids.has(clip)).length
+  const confirm = await dialog.showMessageBox(mainWindow!, {
+    type: missing ? 'warning' : 'question', buttons: ['Cancel', 'Reconnect'], defaultId: 0, cancelId: 0,
+    message: 'Reconnect this season game?',
+    detail: [`Original project\n${id}`, `Selected project\n${file}`,
+      missing ? `${missing} saved ${missing === 1 ? 'play was' : 'plays were'} absent from the selected project. These references will remain offline.` : 'Existing season references will follow the selected project.'].join('\n\n'),
+  })
+  if (confirm.response !== 1) return null
+  return seasonLibrary.reconnect(id, file)
+})
+
+// Read one saved game at a time. Keep recordings and drawing payloads out of the compact catalog.
+ipcMain.handle('library:game', async (event, id: string, locate?: boolean) => {
+  const file = isFromProjectEditor(event) && typeof id === 'string' ? await seasonLibrary.fileFor(id) : undefined
+  if (!file || await canonicalize(file) !== file || !(await fsp.stat(file)).isFile()) {
+    throw new Error('Project unavailable. Check the drive or reconnect the project from its new location.')
+  }
+  const data = JSON.parse(await fsp.readFile(file, 'utf8'))
+  if (!data?.version || !Array.isArray(data.annotations)) throw new Error('Invalid project')
+  dialogApprovedReadPaths.add(file)
+  const stored = typeof data.videoPath === 'string' ? data.videoPath : ''
+  const beside = adjacentVideo(file, stored)
+  let source = ''
+  const duration = Number(data.sourceDuration)
+  if (locate) {
+    const picked = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Locate original footage', properties: ['openFile'],
+      filters: [{ name: 'Videos', extensions: Object.keys(VIDEO_MIME_TYPES).map(ext => ext.slice(1)) }],
+    })
+    if (picked.canceled) return null
+    source = picked.filePaths[0]
+  }
+  const { version, name, createdAt, teamProfile, clips, playerFeedback, sourceDuration } = data
+  const team = teamProfile && { id: teamProfile.id, name: teamProfile.name, season: teamProfile.season,
+    opponent: teamProfile.opponent, roster: teamProfile.roster, graphics: teamProfile.graphics }
+  const json = JSON.stringify({ version, name, createdAt, teamProfile: team, graphics: data.graphics, clips, playerFeedback, sourceDuration, annotations: [] })
+  const linked = await seasonLibrary.linked(file, stored)
+  const candidates = source ? [source] : [path.isAbsolute(stored) ? stored : null, linked, beside]
+  for (const candidate of candidates) {
+    if (!candidate || !(await registerVideoPath(candidate)).success) continue
+    if (candidate !== stored && duration > 0) {
+      const probe = await probeVideo(candidate, getFfmpegBinaryPath())
+      if ('error' in probe || Math.abs(probe.duration - duration) > 0.5) continue
+    }
+    if (locate) await seasonLibrary.link(id, stored, candidate)
+    return { json, source: candidate, projectPath: file }
+  }
+  if (locate) throw new Error('Choose the original recording with the same duration.')
+  return { json, source: '', projectPath: file }
+})
+
 ipcMain.handle('project:recent', event => isFromProjectEditor(event) ? projects.recent() : [])
 ipcMain.handle('project:history', async (event, file: string, remove: boolean) => {
   if (!isFromProjectEditor(event) || typeof file !== 'string') return null
@@ -819,7 +946,7 @@ ipcMain.handle('project:history', async (event, file: string, remove: boolean) =
 })
 
 ipcMain.handle('project:openRecent', async (event, file: string) => {
-  if (!isFromProjectEditor(event) || !(await projects.recent()).includes(file)) return false
+  if (!isFromProjectEditor(event) || (!(await projects.recent()).includes(file) && !(await seasonLibrary.hasFile(file)))) return false
   if (await canonicalize(file) !== file) return false
   dialogApprovedReadPaths.add(file)
   return true
@@ -860,6 +987,8 @@ ipcMain.handle('project:locate', async (event, file: string | null, stored: stri
     const probe = await probeVideo(candidate, getFfmpegBinaryPath())
     return !('error' in probe) && !(duration > 0 && Math.abs(probe.duration - duration) > 0.5)
   }
+  const linked = real && await seasonLibrary.linked(real, stored).catch(() => null)
+  if (linked && await valid(linked)) return linked
   if (beside && await valid(beside)) return beside
   let message = 'Locate the original video for this project.'
   while (true) {
@@ -1125,7 +1254,7 @@ ipcMain.handle('clip:encodeStart', async (event, options: ClipEncodeStartOptions
     if (output === source) {
       return { ok: false, error: 'Encode denied: output would overwrite the source video' }
     }
-    const outputAuthorized = output && (dialogApprovedWritePaths.has(output) || (await isInsideAuthorizedExportFolder(output)))
+    const outputAuthorized = output && (productionFiles.allows(output) || dialogApprovedWritePaths.has(output) || (await isInsideAuthorizedExportFolder(output)))
     if (!output || !outputAuthorized) {
       return { ok: false, error: 'Encode denied: destination was not chosen in a save dialog or an authorized export folder' }
     }
@@ -1273,14 +1402,114 @@ ipcMain.handle('feedback:cancelSummary', (event, jobId: string) => {
   if (isFromMainWindow(event.sender) && typeof jobId === 'string') feedbackJobs.get(jobId)?.abort()
 })
 
+ipcMain.handle('production:begin', event => {
+  if (!isFromProjectEditor(event)) throw new Error('Production unavailable')
+  return productionFiles.begin()
+})
+ipcMain.handle('production:part', (event, id: string) => {
+  if (!isFromProjectEditor(event)) throw new Error('Production unavailable')
+  return productionFiles.part(id)
+})
+ipcMain.handle('production:release', (event, id: string, keep: boolean) => {
+  if (!isFromProjectEditor(event)) return
+  if (!keep) registeredVideoPaths.delete(productionFiles.preview(id))
+  return productionFiles.release(id, keep === true)
+})
+
+ipcMain.handle('season:exportReel', async (event, requested: unknown): Promise<SeasonReelResult> => {
+  if (!isFromMainWindow(event.sender) || !validSeasonReelRequest(requested)) {
+    return { status: 'error', error: 'Invalid season reel' }
+  }
+  if (seasonJobs.size > 0) return { status: 'error', error: 'A season reel export is already running' }
+  const controller = new AbortController()
+  const cancelled = (): SeasonReelResult => ({
+    status: (abandoningQueue || pausedSeasonJobs.has(controller)) && requested.target !== 'preview' ? 'paused' : 'cancelled',
+  })
+  seasonJobs.set(requested.id, controller)
+  try {
+    const sources = new Map<string, string>()
+    const sourceFor = async (file: string) => {
+      const cached = sources.get(file)
+      if (cached) return cached
+      const real = await canonicalize(file)
+      if (!real || (!registeredVideoPaths.has(real) && !productionFiles.allows(real))) {
+        throw new Error('A source is offline. Reconnect the game and retry.')
+      }
+      sources.set(file, real)
+      return real
+    }
+    const clips = []
+    for (const clip of requested.clips) {
+      if (clip.cardPng) clips.push(clip)
+      else clips.push({
+        ...clip, videoPath: await sourceFor(clip.videoPath),
+        compare: clip.compare ? { ...clip.compare, videoPath: await sourceFor(clip.compare.videoPath) } : undefined,
+      })
+    }
+    const folder = await currentExportFolder()
+    controller.signal.throwIfAborted()
+    const window = liveMainWindow()
+    if (!window || window.webContents !== event.sender) return cancelled()
+    const name = sanitizeFilenameComponent(requested.title).slice(0, 110) || 'Season reel'
+    let output: string
+    if (requested.target === 'preview') {
+      output = productionFiles.preview(requested.productionId ?? '')
+    } else if (requested.target === 'folder') {
+      if (!folder.usable) throw new Error('Choose an accessible export folder before retrying.')
+      output = path.join(folder.path, name + ' - ' + randomUUID().slice(0, 12) + '.mp4')
+    } else {
+      const selection = await dialog.showSaveDialog(window, {
+        title: 'Export season reel',
+        defaultPath: path.join(folder.path, name + '.mp4'),
+        filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
+      })
+      if (selection.canceled || !selection.filePath || controller.signal.aborted) return cancelled()
+      const parent = await canonicalize(path.dirname(selection.filePath))
+      if (!parent || path.extname(selection.filePath).toLowerCase() !== '.mp4') {
+        return { status: 'error', error: 'Choose an MP4 destination in an existing folder' }
+      }
+      output = path.join(parent, path.basename(selection.filePath))
+      if (registeredVideoPaths.has(await canonicalize(output) ?? '')) throw new Error('Choose a destination other than an open source video.')
+    }
+    const completion = encodeSeasonReel(
+      { ...requested, clips }, output, getFfmpegBinaryPath(), controller.signal,
+      (progress) => {
+        if (!event.sender.isDestroyed() && isFromMainWindow(event.sender)) {
+          event.sender.send('season:reelProgress', progress)
+        }
+      },
+    )
+    seasonEncodes.add(completion)
+    try {
+      const result = await completion
+      if (result.status === 'saved') {
+        if (requested.target === 'preview') registeredVideoPaths.add(result.path)
+        else seasonOutputs.add(result.path)
+      }
+      return result.status === 'cancelled' ? cancelled() : result
+    } finally {
+      seasonEncodes.delete(completion)
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return cancelled()
+    return { status: 'error', error: error instanceof Error ? error.message : 'Could not export the season reel' }
+  } finally {
+    seasonJobs.delete(requested.id)
+  }
+})
+
+ipcMain.handle('season:cancelReel', (event, id: string) => {
+  if (isFromMainWindow(event.sender) && typeof id === 'string') seasonJobs.get(id)?.abort()
+})
+
 // Reveals an exported file in the system file manager. Only files inside a
-// folder authorized as an export folder this session.
+// folder authorized as an export folder or a saved season reel.
 ipcMain.handle('shell:showExportedFile', async (event, filePath: string) => {
   if (!isFromMainWindow(event.sender)) return false
   const target = await canonicalize(filePath)
   if (!target) return false
   const feedbackSummary = path.extname(target).toLowerCase() === '.pdf' && feedbackFolders.has(path.dirname(target))
-  if (!feedbackSummary && !(await isInsideAuthorizedExportFolder(target))) return false
+  if (!feedbackSummary && !seasonOutputs.has(target) && !(await isInsideAuthorizedExportFolder(target))) return false
   shell.showItemInFolder(target)
   return true
 })
@@ -1373,13 +1602,26 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', (event) => {
-  if (deferDirtyProjectAction(() => app.quit())) {
+  if (deferDirtyProjectAction(() => app.quit()) || keepExporting()) {
     event.preventDefault()
+    return
+  }
+  if (seasonEncodes.size > 0) {
+    event.preventDefault()
+    if (!seasonQuitPending) {
+      seasonQuitPending = true
+      seasonJobs.forEach((job) => job.abort())
+      void Promise.allSettled(Array.from(seasonEncodes)).then(() => {
+        seasonQuitPending = false
+        app.quit()
+      })
+    }
     return
   }
   void mediaJobs.dispose().catch(error => console.warn('Preview cleanup failed', error))
   void cancelAllClipEncodeJobs()
   void cancelAllReelJobs()
   feedbackJobs.forEach((job) => job.abort())
+  seasonJobs.forEach((job) => job.abort())
   updaterController.stop()
 })

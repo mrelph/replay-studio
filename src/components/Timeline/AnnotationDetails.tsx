@@ -125,7 +125,9 @@ export default function AnnotationDetails({ annotation, onUpdate, onUpdateAnnota
 
       {/* Composite graphics have several inks and contrasting text. */}
       <div className="flex items-center gap-4 flex-wrap">
-        {['lower-third', 'player-nameplate', 'teaching-caption', 'logo', 'route-comparison', 'passing-corridor', 'defensive-triangle'].includes(annotation.toolType) ?
+        {annotation.toolType === 'tactical-play' ?
+          <span className="text-xs text-text-tertiary">Edit movement in Graphics → Tactics</span> :
+        ['lower-third', 'player-nameplate', 'teaching-caption', 'logo', 'route-comparison', 'passing-corridor', 'defensive-triangle'].includes(annotation.toolType) ?
           <span className="text-xs text-text-tertiary">Edit colors in Graphics</span> :
         <div className="flex items-center gap-2">
           <span className="text-xs text-text-tertiary">Color:</span>

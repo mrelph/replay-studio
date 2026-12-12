@@ -99,7 +99,7 @@ export function stepLiveReveal(input: LiveRevealInput): Map<string, LiveRevealSt
     // past it; never let an armed shape un-draw or disappear again.
     const due = state.due || isRevealDue(startTime, time, holdElapsed, revealDelay, elapsed)
     const shownFor = revealElapsed(startTime, time, holdElapsed, revealDelay, elapsed)
-    const fraction = Math.max(state.peak, revealFraction(shownFor, drawIn))
+    const fraction = Math.max(state.peak, revealFraction(shownFor, drawIn, annotation.toolType))
     // A later freeze replaces the hold that brought this drawing in; never let its
     // fade-in fall back. The returned hold time reproduces the latched fade-in
     // elapsed in `annotationStateAt` (0 falls back to source time, which is larger).
