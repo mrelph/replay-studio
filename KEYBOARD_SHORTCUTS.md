@@ -7,6 +7,12 @@ Press `?` (or `Shift+/`) in the app to open the shortcuts help modal, and use it
 The tables below reflect `DEFAULT_SHORTCUTS` in `src/stores/shortcutsStore.ts`
 exactly. If you change a default binding in that file, update this doc too.
 
+## Workspace and clip review
+
+Open the command palette with **Cmd+K** on macOS or **Ctrl+K** on Windows and Linux. A custom shortcut assigned to that combination takes priority.
+
+With focus in the clip list, **Up** and **Down** move between plays. **Enter** plays the selected clip and **Escape** ends review.
+
 ## Tools
 
 | Shortcut | Tool |

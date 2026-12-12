@@ -1,4 +1,5 @@
 import type { MediaWaveformResult, PlaybackProxyResult } from './mediaPreview'
+import type { FeedbackFolderResult, FeedbackSummaryRequest, FeedbackSummaryResult } from './feedback'
 import type {
   VideoProbe,
   ClipEncodeStartOptions,
@@ -127,6 +128,9 @@ export interface ElectronAPI {
   removeReelProgressListener: () => void
   /** Reveals an exported file (inside an authorized export folder) in the file manager. */
   showExportedFile: (filePath: string) => Promise<boolean>
+  createFeedbackFolder: (folder: string) => Promise<FeedbackFolderResult>
+  exportFeedbackSummary: (request: FeedbackSummaryRequest) => Promise<FeedbackSummaryResult>
+  cancelFeedbackSummary: (jobId: string) => Promise<void>
 
   // Project save/load
   getSourceWaveform: (file: string, id: string) => Promise<MediaWaveformResult>

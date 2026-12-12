@@ -1,10 +1,13 @@
-import { MAX_TAG_LENGTH } from '@/utils/clipTags'
+import { MAX_TAG_LENGTH, normalizeTag } from '@/utils/clipTags'
 
 export interface RosterPlayer {
   number: string
   name: string
   tag: string
+  position?: string
 }
+
+export const MAX_POSITION_LENGTH = 32
 
 export function playerLabel(player: RosterPlayer) {
   return player.number ? `#${player.number} ${player.name}` : player.name
@@ -17,6 +20,28 @@ function playerTag(number: string, name: string) {
   for (const ch of label.toLowerCase()) hash = (Math.imul(hash, 31) + (ch.codePointAt(0) ?? 0)) >>> 0
   const suffix = `~${hash.toString(36).padStart(7, '0').slice(-5)}`
   return label.slice(0, MAX_TAG_LENGTH - suffix.length) + suffix
+}
+
+export function makeRosterPlayer(number: string, name: string, position = '', tag?: string): RosterPlayer | undefined {
+  number = number.trim().replace(/^#/, '')
+  name = name.trim().replace(/\s+/g, ' ')
+  position = position.trim().replace(/\s+/g, ' ')
+  if ((number && !/^\d{1,3}$/.test(number)) || !name || name.length > 120 || position.length > MAX_POSITION_LENGTH) return
+  return { number, name, tag: tag || playerTag(number, name), ...(position ? { position } : {}) }
+}
+
+export function readRoster(raw: unknown): RosterPlayer[] {
+  if (!Array.isArray(raw)) return []
+  const players = new Map<string, RosterPlayer>()
+  for (const entry of raw) {
+    if (players.size >= MAX_ROSTER_PLAYERS) break
+    if (!entry || typeof entry.number !== 'string' || typeof entry.name !== 'string') continue
+    const tag = typeof entry.tag === 'string' ? normalizeTag(entry.tag) : undefined
+    const position = typeof entry.position === 'string' ? entry.position.slice(0, MAX_POSITION_LENGTH) : ''
+    const player = makeRosterPlayer(entry.number, entry.name, position, tag)
+    if (player && !players.has(player.tag.toLowerCase())) players.set(player.tag.toLowerCase(), player)
+  }
+  return Array.from(players.values())
 }
 
 function parseCsv(text: string, separator: string) {
@@ -64,6 +89,7 @@ const NUMBER_HEADER = /^(#|no\.?|number|jersey(?: ?number| ?no\.?)?)$/i
 const NAME_HEADER = /^(player(?: ?name)?|name|full ?name)$/i
 const FIRST_NAME_HEADER = /^(first(?: ?name)?|given ?name)$/i
 const LAST_NAME_HEADER = /^(last(?: ?name)?|surname|family ?name)$/i
+const POSITION_HEADER = /^(pos\.?|position|role)$/i
 export const MAX_ROSTER_PLAYERS = 250
 export const MAX_ROSTER_BYTES = 256 * 1024
 
@@ -82,6 +108,7 @@ export function parseRoster(raw: string): RosterPlayer[] {
   const nameColumn = headers.findIndex((value) => NAME_HEADER.test(value))
   const firstNameColumn = headers.findIndex((value) => FIRST_NAME_HEADER.test(value))
   const lastNameColumn = headers.findIndex((value) => LAST_NAME_HEADER.test(value))
+  const positionColumn = headers.findIndex((value) => POSITION_HEADER.test(value))
   const hasHeader = nameColumn >= 0 || firstNameColumn >= 0 || lastNameColumn >= 0 || numberColumn >= 0
   const players = new Map<string, RosterPlayer>()
 
@@ -95,17 +122,17 @@ export function parseRoster(raw: string): RosterPlayer[] {
       const jersey = /^#?(\d{1,3})\s+(.+)$/.exec(name.trim())
       if (jersey) [, number, name] = jersey
     }
-    number = number.trim().replace(/^#/, '')
-    name = name.trim().replace(/\s+/g, ' ')
-    if ((number && !/^\d{1,3}$/.test(number)) || !name || name.length > 120) {
-      throw new Error(`Roster row ${index + 1} needs a player name and an optional jersey number from 0 to 999.`)
+    const position = hasHeader ? row[positionColumn] ?? '' : table ? row[2] ?? '' : ''
+    const player = makeRosterPlayer(number, name, position)
+    if (!player) {
+      throw new Error(`Roster row ${index + 1} needs a player name, an optional jersey number from 0 to 999, and a position of up to ${MAX_POSITION_LENGTH} characters.`)
     }
-    const tag = playerTag(number, name)
-    const existing = players.get(tag.toLowerCase())
-    if (existing && (existing.number !== number || existing.name.toLowerCase() !== name.toLowerCase())) {
+    const key = player.tag.toLowerCase()
+    const existing = players.get(key)
+    if (existing && (existing.number !== player.number || existing.name.toLowerCase() !== player.name.toLowerCase())) {
       throw new Error(`Roster row ${index + 1} matches the tag for another player. Add a distinct jersey number.`)
     }
-    if (!existing) players.set(tag.toLowerCase(), { number, name, tag })
+    if (!existing || (!existing.position && player.position)) players.set(key, player)
   }
 
   if (players.size === 0) throw new Error('The roster has no players.')

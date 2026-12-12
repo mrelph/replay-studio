@@ -31,6 +31,9 @@ export interface ReelDialogProps {
   videoSrc: string
   /** The Clips panel's active tag filter, used as the starting selection. */
   initialTags: string[]
+  /** Exact starting selection from the library search or tag filter. */
+  initialClipIds?: string[]
+  initialCollectionName?: string
   /** Lets the editor protect modal edits during project or window changes. */
   onDirtyChange?: (dirty: boolean) => void
 }
@@ -52,12 +55,13 @@ interface ReelDraft {
   options: ReelOptions
 }
 
-function newDraft(clips: Clip[], initialTags: string[]): ReelDraft {
+function newDraft(clips: Clip[], initialTags: string[], initialClipIds?: string[]): ReelDraft {
   const tags = new Set(initialTags.map((tag) => tag.toLowerCase()))
+  const ids = initialClipIds ? new Set(initialClipIds) : null
   const prefs = useClipPrefsStore.getState()
   return {
     name: null,
-    clipIds: clips.filter((clip) => tags.size === 0 || clipMatchesTags(clip, tags)).map((clip) => clip.id),
+    clipIds: clips.filter((clip) => ids ? ids.has(clip.id) : tags.size === 0 || clipMatchesTags(clip, tags)).map((clip) => clip.id),
     options: {
       titleCards: prefs.reelTitleCards,
       cardSeconds: prefs.reelCardSeconds,
@@ -79,7 +83,7 @@ function hasChanges(draft: ReelDraft, baseline: ReelDraft, defaultName: string) 
   return keys.some((key) => draft.options[key] !== baseline.options[key])
 }
 
-export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChange }: ReelDialogProps) {
+export default function ReelDialog({ onClose, videoSrc, initialTags, initialClipIds, initialCollectionName, onDirtyChange }: ReelDialogProps) {
   const clips = useClipStore((s) => s.clips)
   const annotations = useDrawingStore((s) => s.annotations)
   const speedRegions = useSpeedStore((s) => s.regions)
@@ -92,7 +96,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
   const removeReel = useReelStore((s) => s.remove)
   const [tagKeys, setTagKeys] = useState<Set<string>>(() => new Set())
   const [selectedId, setSelectedId] = useState<string>()
-  const [baseline, setBaseline] = useState(() => newDraft(clips, initialTags))
+  const [baseline, setBaseline] = useState(() => newDraft(clips, initialTags, initialClipIds))
   const [draft, setDraft] = useState(baseline)
   const [activeClipId, setActiveClipId] = useState<string | null>(null)
   const [previewRendering, setPreviewRendering] = useState(false)
@@ -123,7 +127,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
     return Array.from(byKey.values())
   }, [clips])
 
-  const defaultName = defaultReelName(initialTags, baseName(sourcePath))
+  const defaultName = defaultReelName(initialCollectionName ? [initialCollectionName] : initialTags, baseName(sourcePath))
   const effectiveName = draft.name ?? defaultName
   const dirty = hasChanges(draft, baseline, defaultName)
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
@@ -151,7 +155,7 @@ export default function ReelDialog({ onClose, videoSrc, initialTags, onDirtyChan
   })
 
   const selectReel = (reel?: NamedReel) => {
-    const next = reel ?? newDraft(clips, initialTags)
+    const next = reel ?? newDraft(clips, initialTags, initialClipIds)
     setSelectedId(reel?.id)
     setBaseline(next)
     setDraft(next)

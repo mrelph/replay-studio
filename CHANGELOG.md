@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review, Teach, Produce and Library workspaces with saved layouts, favorite tools, a command palette and contextual graphic controls.
+- Team profiles, line assignments, smart clip collections, bulk editing and continuous clip review.
+- Player Feedback Studio with individual MP4 reels, optional PDF summaries and retry for unfinished packages.
 - Broadcast, Coaching and Minimal project styles, local team kits and reusable title templates.
 - Editable player nameplates, lower thirds, teaching captions, embedded logos, passing corridors, defensive triangles and paired route comparisons.
 - Spotlight dimming and glow, pulse on reveal, staggered drawings and animated route comparisons in preview and export.

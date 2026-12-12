@@ -41,10 +41,12 @@ interface ToolState {
   lineDash: LineDash
   graphicsPresetId: GraphicsPresetId
   teamColors: TeamColors
+  personalTeamColors?: TeamColors
   badgeNumber: string
 
   // Actions
   setGraphicsPreset: (id: GraphicsPresetId) => void
+  setTeamScope: (scoped: boolean) => void
   setTeamColor: (index: 0 | 1, color: string) => void
   setBadgeNumber: (number: string) => void
   setCurrentTool: (tool: ToolType) => void
@@ -77,6 +79,17 @@ export const useToolStore = create<ToolState>()(persist((set) => ({
     const preset = graphicsPreset(id, state.teamColors)
     return { graphicsPresetId: id, strokeColor: preset.colors[0], strokeWidth: preset.width, annotationStyle: preset.style, lineDash: preset.line }
   }),
+  setTeamScope: (scoped) => set((state) => {
+    if (scoped) return state.personalTeamColors ? state : { personalTeamColors: state.teamColors }
+    if (!state.personalTeamColors) return state
+    const { personalTeamColors, graphicsPresetId, strokeColor, teamColors } = state
+    const index = teamColors.indexOf(strokeColor)
+    return {
+      personalTeamColors: undefined,
+      teamColors: personalTeamColors,
+      strokeColor: graphicsPresetId === 'team' && index >= 0 ? personalTeamColors[index] : strokeColor,
+    }
+  }),
   setTeamColor: (index, color) => {
     if (!/^#[0-9a-f]{6}$/i.test(color)) return
     set((state) => {
@@ -105,7 +118,7 @@ export const useToolStore = create<ToolState>()(persist((set) => ({
   toggleLineDash: () => set((state) => ({ lineDash: state.lineDash === 'dashed' ? 'solid' : 'dashed' })),
 }), {
   name: 'replay-studio-team-graphics',
-  partialize: (state) => ({ teamColors: state.teamColors }),
+  partialize: (state) => ({ teamColors: state.personalTeamColors ?? state.teamColors }),
 }))
 
 // Broadcast-standard color palette (desaturated, brightness-balanced)

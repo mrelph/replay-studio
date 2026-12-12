@@ -1,5 +1,6 @@
 import { ProjectFiles, adjacentVideo, collectProject, isProject, replaceFile } from './projectFiles'
 import { MediaPreviewJobs } from './mediaPreview'
+import { exportFeedbackSummary, validFeedbackSummary } from './feedbackSummary'
 import { app, BrowserWindow, ipcMain, dialog, Menu, protocol, screen, shell, systemPreferences, type WebContents } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import path from 'path'
@@ -38,6 +39,7 @@ import type {
   ReelStartOptions,
   ReelStartResult,
 } from '../src/types/clip'
+import type { FeedbackFolderResult, FeedbackSummaryResult } from '../src/types/feedback'
 import { UpdaterController, currentUpdateEnv, type AutoUpdaterLike } from './updater'
 import { RecoveryDraft } from './recoveryDraft'
 import { validateVoiceMix } from './voiceMix'
@@ -106,6 +108,8 @@ const authorizedExportFolders = new Set<string>()
 
 /** Extensions clip export is allowed to write: burned-in/clean video, GIF, project + metadata, clips.csv manifest. */
 const EXPORT_WRITE_EXTENSIONS = new Set(['mp4', 'gif', 'rsproj', 'json', 'csv'])
+const feedbackFolders = new Set<string>()
+const feedbackJobs = new Map<string, AbortController>()
 
 /**
  * The single place local-video URLs are decoded. Accepts the current
@@ -658,6 +662,8 @@ function createWindow() {
     }
     void cancelAllClipEncodeJobs()
     void cancelAllReelJobs()
+    feedbackJobs.forEach((job) => job.abort())
+    feedbackFolders.clear()
     mainWindow = null
   })
 }
@@ -1228,12 +1234,53 @@ ipcMain.handle('reel:assemble', async (event, reelId: string, payload: ReelAssem
     : result
 })
 
+ipcMain.handle('feedback:createFolder', async (event, folder: unknown): Promise<FeedbackFolderResult> => {
+  if (!isFromMainWindow(event.sender) || typeof folder !== 'string') return { ok: false, error: 'Invalid export folder' }
+  const root = await canonicalize(folder)
+  if (!root || !authorizedExportFolders.has(root)) return { ok: false, error: 'Choose an export folder first' }
+  try {
+    const date = new Date().toISOString().slice(0, 10)
+    const output = await fsp.mkdtemp(path.join(root, `Player Feedback ${date} - `))
+    if (!isFromMainWindow(event.sender)) {
+      await fsp.rmdir(output)
+      return { ok: false, error: 'Cancelled' }
+    }
+    feedbackFolders.add(output)
+    return { ok: true, path: output }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Could not create a feedback folder' }
+  }
+})
+
+ipcMain.handle('feedback:summary', async (event, payload: unknown): Promise<FeedbackSummaryResult> => {
+  if (!isFromMainWindow(event.sender) || !validFeedbackSummary(payload) || feedbackJobs.has(payload.jobId)) {
+    return { ok: false, error: 'Invalid feedback summary' }
+  }
+  const controller = new AbortController()
+  feedbackJobs.set(payload.jobId, controller)
+  try {
+    const real = await canonicalize(payload.videoPath)
+    if (!real || path.extname(real).toLowerCase() !== '.mp4' || !feedbackFolders.has(path.dirname(real))) {
+      return { ok: false, error: 'Export the video to a feedback folder first' }
+    }
+    return await exportFeedbackSummary({ ...payload, videoPath: real }, getFfmpegBinaryPath(), controller.signal)
+  } finally {
+    feedbackJobs.delete(payload.jobId)
+  }
+})
+
+ipcMain.handle('feedback:cancelSummary', (event, jobId: string) => {
+  if (isFromMainWindow(event.sender) && typeof jobId === 'string') feedbackJobs.get(jobId)?.abort()
+})
+
 // Reveals an exported file in the system file manager. Only files inside a
 // folder authorized as an export folder this session.
 ipcMain.handle('shell:showExportedFile', async (event, filePath: string) => {
   if (!isFromMainWindow(event.sender)) return false
   const target = await canonicalize(filePath)
-  if (!target || !(await isInsideAuthorizedExportFolder(target))) return false
+  if (!target) return false
+  const feedbackSummary = path.extname(target).toLowerCase() === '.pdf' && feedbackFolders.has(path.dirname(target))
+  if (!feedbackSummary && !(await isInsideAuthorizedExportFolder(target))) return false
   shell.showItemInFolder(target)
   return true
 })
@@ -1333,5 +1380,6 @@ app.on('before-quit', (event) => {
   void mediaJobs.dispose().catch(error => console.warn('Preview cleanup failed', error))
   void cancelAllClipEncodeJobs()
   void cancelAllReelJobs()
+  feedbackJobs.forEach((job) => job.abort())
   updaterController.stop()
 })

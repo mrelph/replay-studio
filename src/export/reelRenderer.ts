@@ -75,7 +75,7 @@ const defaultDeps: ReelRenderDeps = { renderClip: defaultRenderClip, renderCardR
 
 /** Encodes one title card: a freeze of the clip's first frame under the card overlay. */
 async function renderCardPart(
-  part: ReelPart,
+  part: Extract<ReelPart, { kind: 'card' }>,
   reelId: string,
   opts: RenderReelOptions,
   deps: ReelRenderDeps,
@@ -90,6 +90,7 @@ async function renderCardPart(
     total: plan.clipCount,
     name: part.clip.name,
     tags: part.clip.tags,
+    ...part.title,
   })
   if (signal.aborted) return { success: false, error: 'Cancelled' }
 
@@ -216,7 +217,7 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
 
       if (!result.success) {
         if (result.error === 'Cancelled' || signal.aborted) throw new Error('Cancelled')
-        const what = part.kind === 'card' ? `Title card ${part.number}` : `Clip ${part.number} (${part.clip.name})`
+        const what = part.kind === 'card' ? part.title?.eyebrow ?? `Title card ${part.number}` : `Clip ${part.number} (${part.clip.name})`
         throw new Error(`${what}: ${result.error || 'export failed'}`)
       }
       framesDone += part.frameCount

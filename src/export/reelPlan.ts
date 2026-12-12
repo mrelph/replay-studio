@@ -24,7 +24,8 @@ interface ReelPartBase {
 }
 
 /** A title card freezes the clip's first frame under a full-frame overlay. */
-export type ReelPart = (ReelPartBase & { kind: 'card' }) | (ReelPartBase & { kind: 'clip' })
+export type ReelPart = (ReelPartBase & { kind: 'card'; title?: { name: string; eyebrow: string; tags: string[] } })
+  | (ReelPartBase & { kind: 'clip' })
 
 export interface ReelPlan {
   parts: ReelPart[]

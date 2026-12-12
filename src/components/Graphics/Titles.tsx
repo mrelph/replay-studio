@@ -4,6 +4,7 @@ import { Button, Select } from '@/components/ui'
 import { useCoachingStore } from '@/stores/coachingStore'
 import { useDrawingStore, type Annotation } from '@/stores/drawingStore'
 import { useGraphicsStore } from '@/stores/graphicsStore'
+import { useTeamProfileStore } from '@/stores/teamProfileStore'
 import { MAX_TEMPLATE_NAME, STARTER_TITLE_TEMPLATES, useTitleTemplateStore } from '@/stores/titleTemplateStore'
 import { playerLabel } from '@/utils/rosterImport'
 import { commitTitle } from '@/utils/titleCommands'
@@ -25,6 +26,7 @@ const SELECT = '!px-2.5 !py-1.5 !text-xs'
 export default function Titles() {
   const canvas = useDrawingStore((s) => s.canvas)
   const annotations = useDrawingStore((s) => s.annotations)
+  const scopeVersion = useTeamProfileStore((s) => s.scopeVersion)
   const [, refreshSelection] = useReducer((version: number) => version + 1, 0)
 
   useEffect(() => {
@@ -36,13 +38,14 @@ export default function Titles() {
   const activeObject = canvas?.getActiveObject()
   const content = readGraphicTitle(activeObject)
   const selected = content && annotations.find((annotation) => annotation.object === activeObject)
-  return <TitleEditor key={selected?.id ?? 'insert'} content={selected ? content : undefined} selected={selected || undefined} />
+  return <TitleEditor key={`${scopeVersion}-${selected?.id ?? 'insert'}`} content={selected ? content : undefined} selected={selected || undefined} />
 }
 
 function TitleEditor({ content, selected }: { content?: GraphicTitle; selected?: Annotation }) {
   const kit = useGraphicsStore((s) => s.kit)
   const canPlace = useDrawingStore((s) => Boolean(s.canvas) && !s.isRestoring)
   const roster = useCoachingStore((s) => s.roster)
+  const team = useTeamProfileStore((s) => s.active)
   const templates = useTitleTemplateStore((s) => s.templates)
   const [draft, setDraft] = useState<GraphicTitle>(() => content ?? emptyTitle('lower-third'))
   const [templateId, setTemplateId] = useState('')
@@ -83,7 +86,13 @@ function TitleEditor({ content, selected }: { content?: GraphicTitle; selected?:
   function chooseTemplate(id: string) {
     setTemplateId(id)
     const template = [...templates, ...STARTER_TITLE_TEMPLATES].find((entry) => entry.id === id)
-    if (template) changeDraft(template.title)
+    if (!template) return
+    if (id === 'starter-matchup' && team) {
+      const text = [team.name, team.opponent].filter(Boolean).join(' vs. ').slice(0, TITLE_TEXT_LIMIT)
+      changeDraft({ ...template.title, text, detail: team.season })
+    } else {
+      changeDraft(template.title)
+    }
   }
 
   function saveTemplate() {
@@ -180,7 +189,7 @@ function TitleEditor({ content, selected }: { content?: GraphicTitle; selected?:
                 </optgroup>
               )}
               {availableTemplates.length > 0 && (
-                <optgroup label="Saved templates">
+                <optgroup label={team ? 'Team templates' : 'Saved templates'}>
                   {availableTemplates.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
                 </optgroup>
               )}
@@ -196,7 +205,7 @@ function TitleEditor({ content, selected }: { content?: GraphicTitle; selected?:
                 value={rosterValue}
                 onChange={(event) => {
                   const player = roster.find((entry) => entry.tag === event.target.value)
-                  if (player) changeDraft({ ...draft, text: player.name, number: player.number })
+                  if (player) changeDraft({ ...draft, text: player.name, number: player.number, detail: player.position ?? '' })
                 }}
               >
                 <option value="">Choose a player</option>

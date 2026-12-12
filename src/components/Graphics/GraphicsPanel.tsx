@@ -1,3 +1,7 @@
+import AnnotationDetails from '@/components/Timeline/AnnotationDetails'
+import { useDrawingStore } from '@/stores/drawingStore'
+import { annotationLabel } from '@/components/Timeline/annotationLabel'
+import { readGraphicTitle } from '@/utils/titleGraphics'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Palette, Upload, X } from 'lucide-react'
 import { Button, IconButton, Select, toast } from '@/components/ui'
@@ -112,22 +116,38 @@ function Look({ kit, change }: { kit: GraphicsKit; change: (kit: GraphicsKit) =>
 export default function GraphicsPanel({ close }: { close: () => void }) {
   const kit = useGraphicsStore(s => s.kit)
   const [draft, change] = useState(kit)
-  const [tab, setTab] = useState<'Look' | 'Titles' | 'Motion'>('Look')
+  const selected = useDrawingStore(s => s.annotations.find(a => a.id === s.selectedAnnotationId))
+  const { updateAnnotation, removeAnnotation } = useDrawingStore.getState()
+  const [tab, setTab] = useState<'Look' | 'Titles' | 'Motion' | 'Edit'>('Look')
+  useEffect(() => {
+    if (!selected) setTab(t => t === 'Edit' ? 'Look' : t)
+  }, [selected])
   useEffect(() => change(kit), [kit])
-  return <section className="w-[300px] flex flex-col min-h-0 flex-1 bg-surface-elevated border-l border-border-subtle text-xs text-text-secondary">
+  return <section className="w-full flex flex-col min-h-0 flex-1 bg-surface-elevated border-l border-border-subtle text-xs text-text-secondary">
     <div className="p-3 pb-2 space-y-2">
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary"><Palette size={16} /> Graphics</h2>
         <IconButton size="sm" onClick={close} aria-label="Close graphics"><X size={16}/></IconButton>
       </div>
-      <div className="grid grid-cols-3 bg-surface-sunken p-1 rounded-lg">
-        {(['Look','Titles','Motion'] as const).map(t => <Button key={t} size="sm" variant={tab === t ? 'primary' : 'ghost'}
+      <div className={'grid bg-surface-sunken p-1 rounded-lg ' + (selected ? 'grid-cols-4' : 'grid-cols-3')}>
+        {(['Look','Titles','Motion','Edit'] as const).filter(t => t !== 'Edit' || selected).map(t => <Button key={t} size="sm" variant={tab === t ? 'primary' : 'ghost'}
           aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</Button>)}
       </div>
     </div>
     <div key={tab} className="flex-1 overflow-y-auto min-h-0 px-3 pt-1 pb-3">
+      {selected && tab !== 'Edit' && <button onClick={() => setTab('Edit')}
+        className="mb-3 flex items-center gap-2 w-full p-2 rounded-md bg-accent-subtle text-accent">
+        <span className="truncate capitalize">{annotationLabel(selected)}</span>
+        <span className="ml-auto shrink-0">Edit properties →</span>
+      </button>}
       {tab !== 'Look' && draft !== kit && <p className="mb-3">Apply your changes in Look to use them here.</p>}
-      {tab === 'Look' ? <Look kit={draft} change={change} /> : tab === 'Titles' ? <Titles /> : <Motion />}
+      {tab === 'Look' ? <Look kit={draft} change={change} /> : tab === 'Titles' ? <Titles /> : tab === 'Edit' && selected ?
+        <div className="graphic-properties">
+          {readGraphicTitle(selected.object) && <Button size="sm" variant="secondary" onClick={() => setTab('Titles')}>Edit title or logo</Button>}
+          <AnnotationDetails key={selected.id} annotation={selected}
+            onUpdate={updates => updateAnnotation(selected.id, updates)} onUpdateAnnotation={updateAnnotation}
+            onDelete={() => removeAnnotation(selected.id)} />
+        </div> : <Motion />}
     </div>
   </section>
 }

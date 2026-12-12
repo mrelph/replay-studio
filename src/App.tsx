@@ -1,3 +1,17 @@
+import { useTeamProfileStore } from './stores/teamProfileStore'
+import { restoreCoaching } from './utils/projectCoaching'
+import { useWorkspaceStore, useLayout, type Panel, type Workspace, workspaces } from './stores/workspaceStore'
+import { useToolStore } from './stores/toolStore'
+import { bindingToString, useShortcutsStore } from './stores/shortcutsStore'
+import { markMoment } from './components/Clips/markMoment'
+import { TOOL_ACTION_MAP } from './hooks/useKeyboardShortcuts'
+import { TOOL_GROUPS } from './components/Toolbar/toolGroups'
+import FeedbackDialog from './components/Feedback/FeedbackDialog'
+import Production from './components/Workspace/Production'
+import Library from './components/Workspace/Library'
+import InspectorDivider from './components/Workspace/InspectorDivider'
+import CommandPalette, { type Command } from './components/Workspace/CommandPalette'
+import { Search, Clapperboard, LibraryBig, MonitorPlay, PencilRuler, PanelRight } from 'lucide-react'
 import { useGraphicsStore } from './stores/graphicsStore'
 import { loadGraphicAssets } from './utils/graphicAssets'
 import GraphicsPanel from './components/Graphics/GraphicsPanel'
@@ -103,9 +117,22 @@ function App() {
   const [showExportClips, setShowExportClips] = useState(false)
   /** Tags to start the reel dialog from; null when it's closed. */
   const [reelDialogTags, setReelDialogTags] = useState<string[] | null>(null)
-  const [panel, setPanel] = useState<'clips' | 'layers' | 'camera' | 'graphics' | null>(null)
+  const [exportSelection, setExportSelection] = useState<{ ids?: string[]; name?: string }>({})
+  const [feedback, setFeedback] = useState(false)
+  const [palette, setPalette] = useState(false)
+  const { workspace, adjust, switchTo, reset } = useWorkspaceStore()
+  const { panel, width } = useLayout()
+  const setPanel = (panel: Panel | null) => adjust({ panel })
   const [focus, setFocus] = useState(false)
-  const togglePanel = (next: 'clips' | 'layers' | 'camera' | 'graphics') => {
+  const enterWorkspace = (next: Workspace) => {
+    finishCalloutEdit()
+    if (next === workspace) {
+      const preferred = useWorkspaceStore.getInitialState().layouts[next].panel
+      adjust({ panel: preferred })
+    } else switchTo(next)
+    setFocus(false)
+  }
+  const togglePanel = (next: Panel) => {
     setPanel(!focus && panel === next ? null : next)
     setFocus(false)
   }
@@ -121,6 +148,7 @@ function App() {
   const speedRegionCount = useSpeedStore((state) => state.regions.length)
   const voiceClipCount = useVoiceStore((state) => state.clips.length)
   const { save: handleSaveProject, collect, onReelDirty, begin, suspend, confirmLeave, dialogs, status, label } = useProjectDraft()
+  const hasTeam = useTeamProfileStore(s => !!s.active)
   const hasReels = useReelStore(state => state.reels.length > 0)
   const videoSrcRef = useRef<string | null>(null)
   const nextProjectRequestIdRef = useRef(0)
@@ -159,6 +187,7 @@ function App() {
       useReelStore.getState().load([])
       useClipStore.getState().setClips([])
       useCameraStore.getState().replaceAll([])
+      restoreCoaching()
       useGraphicsStore.getState().load()
       useSpeedStore.getState().replaceAll([])
       stopVoice()
@@ -178,6 +207,9 @@ function App() {
     setVideoLoadId((id) => id + 1)
     addRecentFile(filePath)
     resetVideo()
+    setFeedback(false)
+    setPalette(false)
+    setExportSelection({})
     setReelDialogTags(null)
     setShowExport(false)
     setShowExportClips(false)
@@ -293,6 +325,8 @@ function App() {
           revealDelay: serializedAnn.revealDelay,
           sequenceOrder: Number.isSafeInteger(serializedAnn.sequenceOrder) && serializedAnn.sequenceOrder! >= 0 ? serializedAnn.sequenceOrder : undefined,
           sequencePause: Number.isFinite(serializedAnn.sequencePause) && serializedAnn.sequencePause! >= 0 && serializedAnn.sequencePause! <= 10 ? serializedAnn.sequencePause : undefined,
+          baseOpacity: typeof serializedAnn.baseOpacity === 'number' && serializedAnn.baseOpacity >= 0.1 && serializedAnn.baseOpacity <= 1
+            ? serializedAnn.baseOpacity : undefined,
           pulse: serializedAnn.pulse === true,
           spotlightLighting: validLighting(serializedAnn.spotlightLighting),
           dashed: serializedAnn.dashed,
@@ -371,7 +405,8 @@ function App() {
       setOutPoint(project.outPoint ?? null)
       setClips(project.clips ?? [])
       useCameraStore.getState().replaceAll(project.camera ?? [])
-      useGraphicsStore.getState().load(project.graphics)
+      restoreCoaching(project)
+      useGraphicsStore.getState().load(project.graphics ?? project.teamProfile?.graphics)
       useSpeedStore.getState().replaceAll(project.speedRegions ?? [])
       const voice = restoreVoiceClips(project.voiceClips, project.voiceRecordings)
       stopVoice()
@@ -525,6 +560,13 @@ function App() {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
+      if (document.querySelector('[role="dialog"]')) return
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' &&
+        !useShortcutsStore.getState().getActionForKey('k', true, false, false)) {
+        e.preventDefault()
+        setPalette(true)
+        return
+      }
       const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || Boolean(target?.isContentEditable)
       if (!typing && (e.key === '?' || (e.key === '/' && e.shiftKey))) {
         setShowShortcuts((prev) => !prev)
@@ -541,6 +583,71 @@ function App() {
     isVideoMetadataReady
   )
 
+  const closeInspector = () => setPanel(null)
+  const openClips = (ids?: string[]) => {
+    finishCalloutEdit()
+    setExportSelection({ ids })
+    setShowExportClips(true)
+  }
+  const openReel = (tags: string[] = [], ids?: string[], name?: string) => {
+    finishCalloutEdit()
+    setExportSelection({ ids, name })
+    setReelDialogTags(tags)
+  }
+  const openRange = () => { finishCalloutEdit(); setShowExport(true) }
+  const openFeedback = () => {
+    finishCalloutEdit()
+    videoElement?.pause()
+    setFeedback(true)
+  }
+  const openPanel = (panel: Panel) => { setFocus(false); setPanel(panel) }
+  const panelLinks = [
+    { id: 'clips', name: 'Clips', icon: Scissors },
+    { id: 'graphics', name: 'Graphics', icon: Palette },
+    { id: 'layers', name: 'Layers', icon: Layers },
+    { id: 'camera', name: 'Camera', icon: Camera },
+  ] as const
+  const mainPanel = useWorkspaceStore.getInitialState().layouts[workspace].panel!
+  const commands: Command[] = [
+    { label: 'Open video', category: 'File', run: handleOpenFile },
+    { label: 'Load project', category: 'File', run: () => void handleLoadProject() },
+    { label: 'Keyboard shortcuts', category: 'Help', run: () => setShowShortcuts(true) },
+    { label: 'User guide', category: 'Help', run: () => window.electronAPI?.showUserGuide() },
+  ]
+  if (palette && videoSrc) {
+    for (const name of workspaces) commands.push({ label: name, category: 'Workspace', run: () => enterWorkspace(name) })
+    for (const link of panelLinks) commands.push({ label: link.name, category: 'Inspector', run: () => openPanel(link.id) })
+    commands.push(
+      { label: 'Save project', category: 'File', run: handleSaveProject },
+      { label: 'Collect project', category: 'File', run: collect },
+      { label: 'Mark moment', category: 'Review', run: markMoment },
+      { label: 'Undo', category: 'Editing', run: () => useDrawingStore.getState().undo() },
+      { label: 'Redo', category: 'Editing', run: () => useDrawingStore.getState().redo() },
+      { label: 'Play or pause', category: 'Playback', run: () => useVideoStore.getState().togglePlay() },
+      { label: 'Reset workspace layout', category: workspace, run: () => { reset(); setFocus(false) } },
+      { label: focus ? 'Exit focus' : 'Focus', category: workspace, run: () => setFocus(!focus) },
+      { label: 'Team profiles', category: 'Library', run: () => { switchTo('Library'); openPanel('library') } },
+      { label: 'Export MP4 or GIF', category: 'Produce', run: openRange },
+    )
+    if (clips.length) commands.push(
+      { label: 'Player feedback', category: 'Produce', run: openFeedback },
+      { label: 'Reel builder', category: 'Produce', run: openReel },
+      { label: 'Export clips', category: 'Produce', run: openClips },
+    )
+    for (const item of useShortcutsStore.getState().shortcuts) {
+      const tool = TOOL_ACTION_MAP[item.action]
+      const shortcut = bindingToString(item.binding)
+      if (tool) {
+        const entry = TOOL_GROUPS.flatMap(group => group.tools).find(t => t.tool === tool)
+        if (entry) commands.push({ label: entry.label, category: 'Drawing tools', tool, shortcut, run: () => useToolStore.getState().setCurrentTool(tool) })
+      } else if (item.action.startsWith('timeline.')) {
+        commands.push({ label: item.label, category: 'Timeline', shortcut, run: () =>
+          window.dispatchEvent(new CustomEvent('timeline-command', { detail: item.action.slice(9) })) })
+      }
+    }
+  }
+  const workspaceIcons = { Review: MonitorPlay, Teach: PencilRuler, Produce: Clapperboard, Library: LibraryBig }
+  const inspector = focus ? null : panel
   return (
     <div
       className="h-screen flex flex-col bg-surface-base"
@@ -555,42 +662,24 @@ function App() {
         </div>
       )}
       {/* Header */}
-      <header className="chrome flex items-center justify-between gap-3 px-3 py-1.5 bg-surface-elevated border-b border-border-subtle shadow-sm">
+      <header className="chrome bg-surface-elevated border-b border-border-subtle shadow-sm">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <Film className="w-5 h-5 text-accent shrink-0" />
           <span className="text-sm font-semibold text-text-primary whitespace-nowrap max-lg:hidden">Replay Studio</span>
-          {videoSrc && (
-            <span className="ml-2 truncate text-xs text-text-secondary max-lg:hidden">
-              {decodeURIComponent(videoSrc.slice(videoSrc.lastIndexOf('/') + 1)).split(/[\\/]/).pop()}
-            </span>
-          )}
         </div>
-        {videoSrc && (
-          <nav aria-label="Workspace" className="flex items-center rounded-lg bg-surface-sunken p-1 gap-1">
-            <Button size="sm" variant={!focus && panel === 'clips' ? 'primary' : 'ghost'}
-              aria-pressed={!focus && panel === 'clips'} onClick={() => togglePanel('clips')}>
-              <Scissors size={15} /> Clips {clips.length || ''}
+        {videoSrc && <nav aria-label="Workspace" className="flex items-center rounded-lg bg-surface-sunken p-1 gap-0.5">
+          {workspaces.map(name => {
+            const Icon = workspaceIcons[name]
+            return <Button key={name} size="sm" aria-pressed={workspace === name} variant={workspace === name ? 'primary' : 'ghost'}
+              className="!py-1.5 max-lg:!px-2" onClick={() => enterWorkspace(name)}>
+              <Icon size={15} className="max-lg:hidden" />{name}
             </Button>
-            <Button size="sm" variant={!focus && panel === 'layers' ? 'primary' : 'ghost'}
-              aria-pressed={!focus && panel === 'layers'} onClick={() => togglePanel('layers')}>
-              <Layers size={15} /> Layers
-            </Button>
-            <Button size="sm" variant={!focus && panel === 'camera' ? 'primary' : 'ghost'}
-              aria-label="Camera" title="Camera" aria-pressed={!focus && panel === 'camera'} onClick={() => togglePanel('camera')}>
-              <Camera size={15} /><span className="max-lg:hidden">Camera</span>
-            </Button>
-            <Button size="sm" variant={!focus && panel === 'graphics' ? 'primary' : 'ghost'}
-              aria-label="Graphics" title="Graphics" aria-pressed={!focus && panel === 'graphics'} onClick={() => togglePanel('graphics')}>
-              <Palette size={15} /><span className="max-xl:hidden">Graphics</span>
-            </Button>
-            <Button size="sm" variant={focus ? 'primary' : 'ghost'}
-              aria-pressed={focus} onClick={() => setFocus(!focus)}>
-              <Scan size={15} /> {focus ? 'Exit focus' : 'Focus'}
-            </Button>
-          </nav>
-        )}
+          })}
+        </nav>}
         <div className="flex items-center gap-1.5 shrink-0">
           {label && <span className={`hidden xl:block text-xs ${status === 'failed' ? 'text-error' : 'text-text-tertiary'}`}>{label}</span>}
+          <IconButton size="sm" aria-label="Find a command" title="Find a command (Ctrl or ⌘ + K)" onClick={() => setPalette(true)}><Search size={16} /></IconButton>
           {/* Project save/load */}
           <IconButton
             onClick={() => void handleLoadProject()}
@@ -598,7 +687,7 @@ function App() {
           >
             <FolderOpen className="w-4 h-4" />
           </IconButton>
-          {(hasCamera || hasReels || status !== 'clean' || hasProjectContent({ annotations: annotations.length, speedRegions: speedRegionCount, clips: clips.length, voiceClips: voiceClipCount })) && (
+          {(hasTeam || hasCamera || hasReels || status !== 'clean' || hasProjectContent({ annotations: annotations.length, speedRegions: speedRegionCount, clips: clips.length, voiceClips: voiceClipCount })) && (
             <IconButton
               onClick={handleSaveProject}
               title={label ? 'Save Project (Ctrl+S) · ' + label : 'Save Project (Ctrl+S)'}
@@ -612,7 +701,7 @@ function App() {
           {videoSrc && (
             <>
               <Button
-                onClick={() => { finishCalloutEdit(); setShowExport(true) }}
+                onClick={openRange}
                 size="sm"
               >
                 Export
@@ -630,13 +719,32 @@ function App() {
             Open Video
           </Button>
         </div>
+        </div>
+        {videoSrc && !focus && <div className="flex gap-2 items-center px-3 py-1 border-t border-border-subtle">
+          <span className="flex-1 min-w-0 truncate text-xs text-text-secondary">
+            {decodeURIComponent(videoSrc.slice(videoSrc.lastIndexOf('/') + 1)).split(/[\\/]/).pop()}
+          </span>
+          <nav aria-label="Inspectors" className="flex gap-0.5">
+            {panelLinks.map(({ id, name, icon: Icon }) =>
+              <Button key={id} size="sm" variant={panel === id ? 'secondary' : 'ghost'} aria-pressed={panel === id}
+                aria-label={name} onClick={() => togglePanel(id)}>
+                <Icon size={14} />{name}{id === 'clips' && clips.length ? ' ' + clips.length : ''}
+              </Button>)}
+            {(workspace === 'Produce' || workspace === 'Library') &&
+              <Button size="sm" variant={panel === mainPanel ? 'secondary' : 'ghost'} aria-pressed={panel === mainPanel} onClick={() => togglePanel(mainPanel)}>
+                <PanelRight size={14} />{workspace === 'Produce' ? 'Outputs' : 'Teams & games'}
+              </Button>}
+          </nav>
+          <Button size="sm" variant="ghost" onClick={() => setFocus(true)}><Scan size={14} /> Focus</Button>
+        </div>}
+        {videoSrc && focus && <Button className="absolute right-4 top-16 z-30" size="sm" variant="secondary" onClick={() => setFocus(false)}>Exit focus</Button>}
       </header>
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {videoSrc ? (
           <>
-            <div className="flex-1 flex min-h-0 relative">
+            <div className="flex-1 flex min-h-0 relative" style={{ '--inspector-width': width + 'px' } as React.CSSProperties}>
               <DrawingToolbar />
               <div className="flex-1 flex flex-col min-h-0 min-w-0">
                 <div className="video-container flex-1 flex flex-col min-h-0 relative">
@@ -649,28 +757,33 @@ function App() {
                   </VideoPlayer>
                 </div>
               </div>
-              <aside aria-label="Clip inspector" className={!focus && panel === 'clips' ? 'editor-inspector' : 'hidden'}>
-                <ClipPanel
-                  key={videoKey}
-                  videoSrc={videoSrc}
-                  isOpen
-                  onToggle={() => setPanel(null)}
-                  onExportClips={() => { finishCalloutEdit(); setShowExportClips(true) }}
-                  onExportReel={(tags) => { finishCalloutEdit(); setReelDialogTags(tags) }}
-                />
-              </aside>
-              {!focus && panel === 'graphics' && <aside aria-label="Graphics inspector" className="editor-inspector">
-                <GraphicsPanel key={videoKey} close={() => setPanel(null)} />
-              </aside>}
-              {!focus && panel === 'camera' && <aside className="editor-inspector">
-                <CameraPanel key={videoKey} close={() => setPanel(null)} />
-              </aside>}
-              <aside aria-label="Layer inspector" className={!focus && panel === 'layers' ? 'editor-inspector' : 'hidden'}>
-                <LayerPanel isOpen onToggle={() => setPanel(null)} />
-              </aside>
+              {inspector && <InspectorDivider />}
+              <div className={inspector ? 'workspace-inspector' : 'hidden'}>
+                <aside aria-label="Clip inspector" className={inspector === 'clips' ? 'editor-inspector' : 'hidden'}>
+                  <ClipPanel key={videoKey} videoSrc={videoSrc} isOpen active={inspector === 'clips'}
+                    onToggle={closeInspector} onExportClips={openClips} onExportReel={openReel} />
+                </aside>
+                {inspector === 'graphics' && <aside aria-label="Graphics inspector" className="editor-inspector">
+                  <GraphicsPanel key={videoKey} close={closeInspector} />
+                </aside>}
+                {inspector === 'camera' && <aside aria-label="Camera inspector" className="editor-inspector">
+                  <CameraPanel key={videoKey} close={closeInspector} />
+                </aside>}
+                <aside aria-label="Layer inspector" className={inspector === 'layers' ? 'editor-inspector' : 'hidden'}>
+                  <LayerPanel isOpen onToggle={closeInspector} />
+                </aside>
+                {inspector === 'production' && <aside aria-label="Production inspector" className="editor-inspector">
+                  <Production close={closeInspector} feedback={openFeedback} clips={openClips} reel={openReel} range={openRange}
+                    review={() => { switchTo('Review'); openPanel('clips') }} />
+                </aside>}
+                {inspector === 'library' && <aside aria-label="Library inspector" className="editor-inspector">
+                  <Library key={videoKey} close={closeInspector} collect={collect} game={file => void loadVideo(file)}
+                    open={file => void handleLoadProject(undefined, file)} />
+                </aside>}
+              </div>
             </div>
             <div className={focus ? 'hidden' : 'shrink-0 max-h-[42vh] overflow-y-auto'}>
-              <AnnotationTimeline key={videoKey} />
+              <AnnotationTimeline key={videoKey} inspecting={inspector === 'graphics'} />
             </div>
           </>
         ) : (
@@ -752,6 +865,8 @@ function App() {
       </div>
 
       {/* Modals */}
+      {palette && <CommandPalette commands={commands} close={() => setPalette(false)} />}
+      {feedback && videoSrc && <FeedbackDialog videoSrc={videoSrc} onClose={() => setFeedback(false)} />}
       {showShortcuts && (
         <ShortcutsHelp
           onClose={() => setShowShortcuts(false)}
@@ -768,10 +883,10 @@ function App() {
         <ExportDialog onClose={() => setShowExport(false)} videoSrc={videoSrc} />
       )}
       {showExportClips && videoSrc && (
-        <ExportClipsDialog onClose={() => setShowExportClips(false)} videoSrc={videoSrc} />
+        <ExportClipsDialog initialClipIds={exportSelection.ids} onClose={() => setShowExportClips(false)} videoSrc={videoSrc} />
       )}
       {reelDialogTags && videoSrc && (
-        <ReelDialog onDirtyChange={onReelDirty} onClose={() => setReelDialogTags(null)} videoSrc={videoSrc} initialTags={reelDialogTags} />
+        <ReelDialog initialClipIds={exportSelection.ids} initialCollectionName={exportSelection.name} onDirtyChange={onReelDirty} onClose={() => setReelDialogTags(null)} videoSrc={videoSrc} initialTags={reelDialogTags} />
       )}
 
       {dialogs(handleLoadProject)}

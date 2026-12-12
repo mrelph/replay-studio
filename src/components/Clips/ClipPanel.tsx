@@ -1,21 +1,27 @@
 import { useReelStore } from '@/stores/reelStore'
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
-  ChevronLeft, ChevronRight, ChevronUp, ChevronDown,
+  ChevronLeft, ChevronRight, ChevronUp, ChevronDown, ChevronsLeft, ChevronsRight,
   Pencil, Trash2, Play, Repeat, Plus, Download, Scissors, Clapperboard, Film,
-  Settings2, Star, StickyNote, Tag, X,
+  Settings2, Star, StickyNote, Tag, LayoutGrid, List, ListChecks, Square,
 } from 'lucide-react'
 import { useClipStore } from '@/stores/clipStore'
 import { useClipPrefsStore } from '@/stores/clipPrefsStore'
+import { cueReviewClip, startClipReview, stopClipReview, useClipReviewStore } from '@/stores/clipReviewStore'
 import { useVideoStore } from '@/stores/videoStore'
 import { useShortcutKeyLabel } from '@/stores/shortcutsStore'
 import { FAVORITE_TAG, useCoachingStore } from '@/stores/coachingStore'
+import { EMPTY_CLIP_FILTER, hasClipFilter, useSmartCollectionStore, type ClipFilter, type SmartCollection } from '@/stores/smartCollectionStore'
 import { Button, IconButton, Kbd, toast } from '@/components/ui'
 import { hashTagColorClass, MAX_TAGS_PER_CLIP } from '@/utils/clipTags'
+import { CLIP_CLASSIFICATIONS, filterClips } from '@/utils/clipLibrary'
 import type { Clip } from '@/types/clip'
 import { createClipThumbnailLoader } from './clipThumbnails'
 import CoachingPanel, { PlayerPicker } from './CoachingPanel'
 import { playerLabel, type RosterPlayer } from '@/utils/rosterImport'
+import { BulkClipEditor } from './BulkClipEditor'
+import { ClipFilters } from './ClipFilters'
+import { TagChip } from './TagChip'
 
 /** mm:ss.f (tenths of a second), used for clip timecodes and durations. */
 function formatClipTimecode(seconds: number): string {
@@ -28,7 +34,7 @@ function formatClipTimecode(seconds: number): string {
 
 /** All tags in use across a project's clips, case-insensitively deduped (keeping the first casing seen). */
 function collectAllTags(clips: Clip[]): string[] {
-  const byKey = new Map<string, string>()
+  const byKey = new Map<string, string>(CLIP_CLASSIFICATIONS.map((tag) => [tag.toLowerCase(), tag]))
   for (const clip of clips) {
     for (const tag of clip.tags) {
       const key = tag.toLowerCase()
@@ -36,49 +42,6 @@ function collectAllTags(clips: Clip[]): string[] {
     }
   }
   return Array.from(byKey.values())
-}
-
-interface TagChipProps {
-  tag: string
-  label?: string
-  /** Renders as a toggle button (filter/sticky-tag pickers) instead of a static chip. */
-  onClick?: () => void
-  active?: boolean
-  onRemove?: () => void
-}
-
-/** A small, subtly-colored (hashed by tag) chip; either static, removable, or a toggle button. */
-function TagChip({ tag, label = tag, onClick, active, onRemove }: TagChipProps) {
-  const classes = `inline-flex max-w-full items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium leading-none transition-colors ${hashTagColorClass(tag)} ${
-    active ? 'ring-1 ring-accent' : ''
-  }`
-
-  if (onClick) {
-    return (
-      <button type="button" onClick={onClick} aria-pressed={!!active} className={classes} title={label}>
-        <span className="truncate">{label}</span>
-      </button>
-    )
-  }
-
-  return (
-    <span className={classes} title={label}>
-      <span className="truncate">{label}</span>
-      {onRemove && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            onRemove()
-          }}
-          aria-label={`Remove tag ${label}`}
-          className="shrink-0 hover:opacity-70"
-        >
-          <X className="w-2.5 h-2.5" />
-        </button>
-      )}
-    </span>
-  )
 }
 
 /** Pre/post-roll used by "Mark moment" (X). */
@@ -169,55 +132,13 @@ function StickyTagsControl() {
   )
 }
 
-interface FilterBarProps {
-  allTags: string[]
-  roster: RosterPlayer[]
-  tagLabels: Map<string, string>
-  filterTags: Set<string>
-  onToggle: (tag: string) => void
-  onClear: () => void
-  filteredCount: number
-  totalCount: number
-}
-
-/** Tag chips that filter the clip list below (ANY of the active tags matches). */
-function FilterBar({ allTags, roster, tagLabels, filterTags, onToggle, onClear, filteredCount, totalCount }: FilterBarProps) {
-  if (allTags.length === 0 && filterTags.size === 0) return null
-  const knownTags = new Set(allTags.map((tag) => tag.toLowerCase()))
-  const rosterWithClips = roster.filter((player) => knownTags.has(player.tag.toLowerCase()))
-  return (
-    <details className="group border-b border-border-subtle px-3 py-2">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded text-xs text-text-secondary hover:text-text-primary">
-        <Tag className="h-3 w-3" />
-        <span>{rosterWithClips.length > 0 ? 'Filter by tag or player' : 'Filter by tag'}</span>
-        {filterTags.size > 0 && (
-          <span className="text-[11px] text-text-secondary">{filteredCount} of {totalCount}</span>
-        )}
-        <ChevronDown className="ml-auto h-3.5 w-3.5 group-open:rotate-180" />
-      </summary>
-      <div className="mt-2 space-y-1.5">
-        <PlayerPicker label="Filter by roster player" roster={rosterWithClips} selected={Array.from(filterTags)} onToggle={onToggle} />
-        <div className="flex flex-wrap gap-1">
-          {allTags.filter((tag) => !tagLabels.has(tag.toLowerCase()) || filterTags.has(tag.toLowerCase())).map((tag) => (
-            <TagChip key={tag} tag={tag} label={tag.toLowerCase() === FAVORITE_TAG.toLowerCase() ? 'Favorites' : tagLabels.get(tag.toLowerCase())} active={filterTags.has(tag.toLowerCase())} onClick={() => onToggle(tag)} />
-          ))}
-          {filterTags.size > 0 && (
-            <button type="button" onClick={onClear} className="rounded-full px-1.5 text-[10px] text-text-secondary hover:text-text-primary">
-              Clear filters
-            </button>
-          )}
-        </div>
-      </div>
-    </details>
-  )
-}
-
 type ObserveThumbnail = ReturnType<typeof createClipThumbnailLoader>
 
-function ClipThumbnail({ clip, onSelect, observe }: {
+function ClipThumbnail({ clip, onSelect, observe, fullWidth }: {
   clip: Clip
   onSelect: () => void
   observe: ObserveThumbnail
+  fullWidth: boolean
 }) {
   const ref = useRef<HTMLButtonElement>(null)
   const time = clip.start + (clip.end - clip.start) / 2
@@ -234,7 +155,7 @@ function ClipThumbnail({ clip, onSelect, observe }: {
       ref={ref}
       type="button"
       onClick={onSelect}
-      className="group/thumbnail relative grid h-[50px] w-[88px] shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-surface-sunken hover:border-accent"
+      className={`group/thumbnail relative grid shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-surface-sunken hover:border-accent ${fullWidth ? 'aspect-video w-full' : 'h-[42px] w-[74px]'}`}
       title={`Jump to ${clip.name}`}
       aria-label={`Jump to start of ${clip.name}`}
     >
@@ -255,6 +176,9 @@ interface ClipRowProps {
   clip: Clip
   index: number
   isSelected: boolean
+  grid: boolean
+  bulkSelected: boolean | undefined
+  onToggleBulk: () => void
   observeThumbnail: ObserveThumbnail
   allTags: string[]
   roster: RosterPlayer[]
@@ -276,6 +200,9 @@ function ClipRow({
   clip,
   index,
   isSelected,
+  grid,
+  bulkSelected,
+  onToggleBulk,
   observeThumbnail,
   allTags,
   roster,
@@ -350,6 +277,7 @@ function ClipRow({
 
   const notesPreview = clip.notes.length > 140 ? `${clip.notes.slice(0, 140)}…` : clip.notes
   const favorite = clip.tags.some((tag) => tag.toLowerCase() === FAVORITE_TAG.toLowerCase())
+  const isGridTile = grid && !isSelected
 
   function toggleTag(tag: string) {
     if (clip.tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
@@ -363,12 +291,18 @@ function ClipRow({
 
   return (
     <li
-      className={`rounded-lg border p-2 transition-colors ${
+      data-review-clip={clip.id}
+      className={`min-w-0 scroll-mt-10 rounded-lg border p-2 transition-colors ${grid && isSelected ? 'col-span-full' : ''} ${
         isSelected ? 'border-accent bg-accent-subtle' : 'border-border-subtle bg-surface-elevated hover:border-border'
       }`}
     >
-      <div className="flex items-start gap-2">
-        <ClipThumbnail clip={clip} onSelect={onSelect} observe={observeThumbnail} />
+      <div className={`relative flex gap-2 ${isGridTile ? 'flex-col' : 'items-start'}`}>
+        {bulkSelected !== undefined && (
+          <label className={`flex shrink-0 items-center rounded bg-surface-sunken p-1 ${isGridTile ? 'absolute left-1 top-1 z-10' : ''}`}>
+            <input type="checkbox" aria-label={`Select ${clip.name} for bulk editing`} checked={bulkSelected} onChange={onToggleBulk} className="accent-accent" />
+          </label>
+        )}
+        <ClipThumbnail clip={clip} onSelect={onSelect} observe={observeThumbnail} fullWidth={isGridTile} />
         <div className="min-w-0 flex-1">
           <div className="flex h-5 items-center gap-1.5">
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: clip.color }} aria-hidden="true" />
@@ -391,6 +325,7 @@ function ClipRow({
                 type="button"
                 onClick={onSelect}
                 onDoubleClick={startRename}
+                data-clip-select=""
                 aria-current={isSelected || undefined}
                 className="min-w-0 truncate rounded text-left text-[13px] font-semibold text-text-primary hover:text-accent"
                 title={clip.name}
@@ -408,7 +343,7 @@ function ClipRow({
           <div className="truncate font-mono text-[10px] tabular-nums leading-[14px] text-text-secondary">
             {formatClipTimecode(clip.start)}&ndash;{formatClipTimecode(clip.end)}
           </div>
-          <div className="-ml-1 flex items-center">
+          {(!grid || isSelected) && <div className="-ml-1 flex flex-wrap items-center">
             <IconButton
               onClick={() => toggleTag(FAVORITE_TAG)}
               title={favorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -466,7 +401,7 @@ function ClipRow({
             >
               <Trash2 className="h-3 w-3" />
             </IconButton>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -479,6 +414,11 @@ function ClipRow({
       {/* Tag/notes editor, only for the selected clip. */}
       {isSelected && (
         <div className="mt-1.5 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Clip classification">
+            {CLIP_CLASSIFICATIONS.map((tag) => (
+              <TagChip key={tag} tag={tag} active={clip.tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())} onClick={() => toggleTag(tag)} />
+            ))}
+          </div>
           <div className="relative">
             <div className="flex items-center gap-1 flex-wrap px-1.5 py-1 bg-surface-sunken rounded border border-border-subtle focus-within:ring-1 focus-within:ring-accent">
               {clip.tags.map((tag) => (
@@ -532,18 +472,20 @@ function ClipRow({
 interface ClipPanelProps {
   videoSrc: string
   isOpen: boolean
+  active?: boolean
   onToggle: () => void
-  onExportClips: () => void
-  /** Opens the highlight reel dialog, starting from the panel's active tag filter. */
-  onExportReel: (tags: string[]) => void
+  onExportClips: (clipIds?: string[]) => void
+  onExportReel: (tags: string[], clipIds?: string[], collectionName?: string) => void
 }
 
-export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, onExportReel }: ClipPanelProps) {
+export default function ClipPanel({ videoSrc, isOpen, active = true, onToggle, onExportClips, onExportReel }: ClipPanelProps) {
   const {
     clips, selectedClipId, addClip, updateClip, removeClip, moveClip, selectClip,
     addClipTag, removeClipTag, setClipNotes,
   } = useClipStore()
-  const canBuildReel = useReelStore(state => state.reels.length > 0) || clips.length > 0
+  const hasSavedReels = useReelStore((s) => s.reels.length > 0)
+  const reviewing = useClipReviewStore((s) => !!s.review && s.review.stoppedAt === undefined)
+  const hasVideoDuration = useVideoStore((s) => s.duration > 0)
   const inPoint = useVideoStore((s) => s.inPoint)
   const outPoint = useVideoStore((s) => s.outPoint)
   const seek = useVideoStore((s) => s.seek)
@@ -551,13 +493,18 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
   const setOutPoint = useVideoStore((s) => s.setOutPoint)
   const stickyTags = useClipPrefsStore((s) => s.stickyTags)
   const roster = useCoachingStore((s) => s.roster)
+  const collections = useSmartCollectionStore((s) => s.collections)
   const inShortcut = useShortcutKeyLabel('inout.setIn')
   const outShortcut = useShortcutKeyLabel('inout.setOut')
   const addShortcut = useShortcutKeyLabel('clip.add')
   const markShortcut = useShortcutKeyLabel('clip.markMoment')
 
-  const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
+  const [filter, setFilter] = useState<ClipFilter>(EMPTY_CLIP_FILTER)
+  const [collectionId, setCollectionId] = useState<string>()
+  const [grid, setGrid] = useState(false)
+  const [bulkIds, setBulkIds] = useState<Set<string> | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const listRef = useRef<HTMLUListElement>(null)
   const observeThumbnail = useMemo(() => createClipThumbnailLoader(videoSrc), [videoSrc])
 
   const hasInOut = inPoint !== null && outPoint !== null && outPoint > inPoint
@@ -567,20 +514,29 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
   const tagLabels = useMemo(() => new Map(roster.map((player) => [player.tag.toLowerCase(), playerLabel(player)])), [roster])
   const clipIndices = useMemo(() => new Map(clips.map((clip, index) => [clip.id, index])), [clips])
 
-  const filteredClips = useMemo(() => {
-    if (filterTags.size === 0) return clips
-    return clips.filter((clip) => clip.tags.some((tag) => filterTags.has(tag.toLowerCase())))
-  }, [clips, filterTags])
+  const collection = collections.find((entry) => entry.id === collectionId)
+  const filteredClips = useMemo(() => filterClips(clips, filter, tagLabels), [clips, filter, tagLabels])
+  const selectedIndex = filteredClips.findIndex((clip) => clip.id === selectedClipId)
+  const visibleIds = filteredClips.map((clip) => clip.id)
+  const selectedBulkIds = visibleIds.filter((id) => bulkIds?.has(id))
+  const exportIds = hasClipFilter(filter) ? visibleIds : undefined
+  const canBuildReel = hasSavedReels || visibleIds.length > 0
 
-  const toggleFilterTag = useCallback((tag: string) => {
-    setFilterTags((prev) => {
-      const key = tag.toLowerCase()
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }, [])
+  useEffect(() => {
+    if (!isOpen || !active) stopClipReview()
+    return stopClipReview
+  }, [isOpen, active, videoSrc])
+
+  function changeFilter(next: ClipFilter) {
+    stopClipReview()
+    setFilter(next)
+    setBulkIds((previous) => previous && new Set())
+  }
+
+  function chooseCollection(next?: SmartCollection) {
+    setCollectionId(next?.id)
+    changeFilter(next?.filter ?? EMPTY_CLIP_FILTER)
+  }
 
   const handleAddClip = useCallback(() => {
     if (inPoint === null || outPoint === null) return
@@ -592,14 +548,57 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
   }, [inPoint, outPoint, addClip, setInPoint, setOutPoint, stickyTags])
 
   const handleSelect = useCallback((clip: Clip) => {
+    stopClipReview()
     selectClip(clip.id)
     seek(clip.start)
   }, [selectClip, seek])
 
   const handleSetLoop = useCallback((clip: Clip) => {
+    stopClipReview()
     setInPoint(clip.start)
     setOutPoint(clip.end)
   }, [setInPoint, setOutPoint])
+
+  function scrollToClip(id: string, focus = false) {
+    const row = Array.from(listRef.current?.children ?? []).find((element) => (element as HTMLElement).dataset.reviewClip === id)
+    row?.scrollIntoView?.({ block: 'nearest' })
+    if (focus) row?.querySelector<HTMLButtonElement>('[data-clip-select]')?.focus({ preventScroll: true })
+  }
+
+  useEffect(() => {
+    if (active && reviewing && selectedClipId) scrollToClip(selectedClipId)
+  }, [active, reviewing, selectedClipId])
+
+  function reviewStep(direction: number, focus = false) {
+    const nextIndex = selectedIndex === -1 ? (direction > 0 ? 0 : filteredClips.length - 1) : selectedIndex + direction
+    const clip = filteredClips[nextIndex]
+    if (!clip) return
+    cueReviewClip(clip)
+    scrollToClip(clip.id, focus)
+  }
+
+  function handleReviewKey(event: React.KeyboardEvent<HTMLUListElement>) {
+    if (!active || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const target = event.target as HTMLElement
+    if (target.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      event.stopPropagation()
+      reviewStep(event.key === 'ArrowUp' ? -1 : 1, true)
+    }
+    if (event.key === 'Enter' && (target === event.currentTarget || target.matches('[data-clip-select]'))) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.repeat) return
+      const clipId = target.closest<HTMLElement>('li')?.dataset.reviewClip ?? visibleIds[selectedIndex < 0 ? 0 : selectedIndex]
+      if (clipId) startClipReview([clipId])
+    }
+    if (event.key === 'Escape' && reviewing) {
+      event.preventDefault()
+      event.stopPropagation()
+      stopClipReview()
+    }
+  }
 
   if (!isOpen) {
     return (
@@ -618,7 +617,7 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
   }
 
   return (
-    <section aria-label="Clip library" className="flex min-h-0 w-72 max-w-[100vw] flex-1 flex-col border-l border-border-subtle bg-surface-elevated">
+    <section aria-label="Clip library" className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-surface-elevated">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <Scissors aria-hidden="true" className="h-4 w-4 shrink-0 text-text-secondary" />
@@ -655,16 +654,60 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
             <StickyTagsControl />
           </div>
         )}
-        <FilterBar
-          allTags={allTags}
-          roster={roster}
-          tagLabels={tagLabels}
-          filterTags={filterTags}
-          onToggle={toggleFilterTag}
-          onClear={() => setFilterTags(new Set())}
-          filteredCount={filteredClips.length}
-          totalCount={clips.length}
-        />
+        {(clips.length > 0 || collections.length > 0) && (
+          <ClipFilters
+            filter={filter}
+            onFilter={changeFilter}
+            collection={collection}
+            onCollection={chooseCollection}
+            allTags={allTags}
+            roster={roster}
+            tagLabels={tagLabels}
+            filteredCount={filteredClips.length}
+            totalCount={clips.length}
+          />
+        )}
+        {clips.length > 0 && (
+          <div className="sticky top-0 z-20 flex items-center gap-0.5 border-b border-border-subtle bg-surface-elevated px-2 py-1">
+            <Button
+              size="sm"
+              variant={reviewing ? 'primary' : 'secondary'}
+              className="min-w-0 !px-1.5 !text-xs"
+              disabled={!reviewing && (visibleIds.length === 0 || !hasVideoDuration)}
+              onClick={() => reviewing ? stopClipReview() : startClipReview(visibleIds)}
+              title={reviewing ? 'Stop clip review' : 'Play filtered clips in library order'}
+            >
+              {reviewing ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              <span className="truncate">{reviewing ? 'Stop review' : 'Play filtered clips'}</span>
+            </Button>
+            <IconButton type="button" size="sm" aria-label="Previous clip" title="Previous clip (Up in clip list)" aria-keyshortcuts="ArrowUp" disabled={visibleIds.length === 0 || selectedIndex === 0} onClick={() => reviewStep(-1)}>
+              <ChevronsLeft className="h-4 w-4" />
+            </IconButton>
+            <IconButton type="button" size="sm" aria-label="Next clip" title="Next clip (Down in clip list)" aria-keyshortcuts="ArrowDown" disabled={visibleIds.length === 0 || selectedIndex === visibleIds.length - 1} onClick={() => reviewStep(1)}>
+              <ChevronsRight className="h-4 w-4" />
+            </IconButton>
+            <div className="ml-auto flex items-center gap-0.5">
+              <IconButton type="button" size="sm" aria-label="Compact list" title="Compact list" aria-pressed={!grid} variant={grid ? 'ghost' : 'active'} onClick={() => setGrid(false)}>
+                <List className="h-4 w-4" />
+              </IconButton>
+              <IconButton type="button" size="sm" aria-label="Thumbnail grid" title="Thumbnail grid" aria-pressed={grid} variant={grid ? 'active' : 'ghost'} onClick={() => setGrid(true)}>
+                <LayoutGrid className="h-4 w-4" />
+              </IconButton>
+              <IconButton type="button" size="sm" aria-label="Bulk edit clips" title="Bulk edit clips" aria-pressed={bulkIds !== null} variant={bulkIds ? 'active' : 'ghost'} onClick={() => setBulkIds((previous) => previous ? null : new Set())}>
+                <ListChecks className="h-4 w-4" />
+              </IconButton>
+            </div>
+          </div>
+        )}
+        {bulkIds && clips.length > 0 && (
+          <BulkClipEditor
+            selectedIds={selectedBulkIds}
+            visibleCount={visibleIds.length}
+            onSelectAll={() => setBulkIds(new Set(visibleIds))}
+            onClear={() => setBulkIds(new Set())}
+          />
+        )}
+        <p id="clip-review-keys" className="sr-only">Use Up and Down to jump between clips. Press Enter to play a clip and Escape to stop review.</p>
         {clips.length === 0 ? (
           <div className="mx-auto max-w-[15rem] px-3 py-4 text-center">
             <h4 className="mb-1.5 text-xs font-semibold text-text-primary">No clips yet</h4>
@@ -674,9 +717,18 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
             </p>
           </div>
         ) : filteredClips.length === 0 ? (
-          <p className="px-3 py-4 text-center text-xs text-text-secondary">No clips match these tags.</p>
+          <p className="px-3 py-4 text-center text-xs text-text-secondary">No clips match your filters.</p>
         ) : (
-          <ul role="list" aria-label="Clips" className="space-y-1.5 p-2">
+          <ul
+            ref={listRef}
+            role="list"
+            aria-label="Clips"
+            aria-describedby="clip-review-keys"
+            aria-keyshortcuts="ArrowUp ArrowDown Enter Escape"
+            tabIndex={0}
+            onKeyDown={handleReviewKey}
+            className={`p-2 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent ${grid ? 'grid grid-cols-[repeat(auto-fill,minmax(126px,1fr))] items-start gap-1.5' : 'space-y-1.5'}`}
+          >
             {filteredClips.map((clip) => {
               const index = clipIndices.get(clip.id)!
               return (
@@ -685,6 +737,14 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
                   clip={clip}
                   index={index}
                   isSelected={selectedClipId === clip.id}
+                  grid={grid}
+                  bulkSelected={bulkIds?.has(clip.id)}
+                  onToggleBulk={() => setBulkIds((previous) => {
+                    const next = new Set(previous)
+                    if (next.has(clip.id)) next.delete(clip.id)
+                    else next.add(clip.id)
+                    return next
+                  })}
                   observeThumbnail={observeThumbnail}
                   allTags={allTags}
                   roster={roster}
@@ -721,18 +781,28 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
           Add clip
         </Button>
         <Button
-          onClick={onExportClips}
-          disabled={clips.length === 0}
+          onClick={() => {
+            stopClipReview()
+            onExportClips(exportIds)
+          }}
+          disabled={visibleIds.length === 0}
           size="sm"
           className="min-h-7"
-          title={clips.length === 0 ? 'Add at least one clip first' : 'Export clips'}
+          title={visibleIds.length === 0 ? 'No matching clips to export' : exportIds ? 'Export filtered clips' : 'Export clips'}
           aria-label="Export clips"
         >
           <Download className="h-3.5 w-3.5" />
           Export clips
         </Button>
         <Button
-          onClick={() => onExportReel(allTags.filter((tag) => filterTags.has(tag.toLowerCase())))}
+          onClick={() => {
+            stopClipReview()
+            onExportReel(
+              allTags.filter((tag) => filter.tags.includes(tag.toLowerCase())),
+              exportIds,
+              collection?.filter === filter ? collection.name : undefined,
+            )
+          }}
           disabled={!canBuildReel}
           variant="secondary"
           size="sm"

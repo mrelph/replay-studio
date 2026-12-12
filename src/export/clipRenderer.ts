@@ -202,6 +202,7 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
       fadeOut: a.fadeOut,
       drawIn: a.drawIn,
       revealDelay: a.revealDelay,
+      baseOpacity: a.baseOpacity,
       pulse: a.pulse,
       toolType: a.toolType,
     }))

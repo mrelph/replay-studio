@@ -41,7 +41,7 @@ export default function CameraPanel({ close }: { close: () => void }) {
   }
   const full = !current && keys.length >= MAX_CAMERA_KEYS
   return (
-    <section className="w-64 flex-1 min-h-0 overflow-auto p-3 space-y-3 bg-surface-elevated border-l border-border-subtle text-xs text-text-secondary">
+    <section className="w-full flex-1 min-h-0 overflow-auto p-3 space-y-3 bg-surface-elevated border-l border-border-subtle text-xs text-text-secondary">
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-2 font-semibold text-sm text-text-primary"><Camera size={16} /> Camera</h2>
         <IconButton size="sm" onClick={close} aria-label="Close camera"><X size={16} /></IconButton>

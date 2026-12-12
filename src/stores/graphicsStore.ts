@@ -38,6 +38,8 @@ export function readKit(input: unknown): GraphicsKit | undefined {
 interface GraphicsState {
   kit: GraphicsKit
   configured: boolean
+  teamRevision: number
+  advanceTeamRevision: () => void
   load: (kit?: GraphicsKit) => void
 }
 
@@ -46,6 +48,8 @@ interface GraphicsState {
 export const useGraphicsStore = create<GraphicsState>((set, get) => ({
   kit: initialKit(),
   configured: false,
+  teamRevision: 0,
+  advanceTeamRevision: () => set(({ teamRevision }) => ({ teamRevision: teamRevision + 1 })),
   load: kit => {
     if (kit) {
       const look = looks[kit.style]
@@ -62,13 +66,15 @@ export const useGraphicsStore = create<GraphicsState>((set, get) => ({
 
 registerUndoExtra('graphics', {
   capture: () => {
-    const { kit, configured } = useGraphicsStore.getState()
+    const { kit, configured, teamRevision } = useGraphicsStore.getState()
     const { graphicsPresetId, teamColors, strokeColor, strokeWidth, annotationStyle, lineDash } = useToolStore.getState()
-    return { kit, configured, tools: { graphicsPresetId, teamColors, strokeColor, strokeWidth, annotationStyle, lineDash } }
+    return { kit, configured, teamRevision, tools: { graphicsPresetId, teamColors, strokeColor, strokeWidth, annotationStyle, lineDash } }
   },
   restore: value => {
-    const saved = value as Pick<GraphicsState, 'kit' | 'configured'> & { tools: Partial<ReturnType<typeof useToolStore.getState>> }
-    const { kit, configured } = useGraphicsStore.getState()
+    const saved = value as Pick<GraphicsState, 'kit' | 'configured' | 'teamRevision'> & { tools: Partial<ReturnType<typeof useToolStore.getState>> }
+    const { kit, configured, teamRevision } = useGraphicsStore.getState()
+    // A canvas edit can be undone across a team switch without restoring the previous team's kit.
+    if (saved.teamRevision !== teamRevision) return
     if (kit === saved.kit && configured === saved.configured) return
     useToolStore.setState(saved.tools)
     useGraphicsStore.setState({ kit: saved.kit, configured: saved.configured })

@@ -7,6 +7,11 @@ export const CLIP_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#ec4899', '#8b5cf6
 
 const MIN_CLIP_SECONDS = 0.1
 
+export interface BulkClipEdit {
+  kind: 'add-tag' | 'remove-tag' | 'append-note' | 'set-color'
+  value: string
+}
+
 interface ClipState {
   clips: Clip[]
   selectedClipId: string | null
@@ -23,6 +28,7 @@ interface ClipState {
   addClipTag: (id: string, tag: string) => void
   removeClipTag: (id: string, tag: string) => void
   setClipNotes: (id: string, notes: string) => void
+  editClips: (ids: string[], edit: BulkClipEdit) => number
 }
 
 let idCounter = 0
@@ -114,5 +120,42 @@ export const useClipStore = create<ClipState>((set, get) => ({
     set((state) => ({
       clips: state.clips.map((clip) => (clip.id === id ? { ...clip, notes: clampNotes(notes) } : clip)),
     }))
+  },
+
+  editClips: (ids, edit) => {
+    const selected = new Set(ids)
+    const value = edit.kind === 'add-tag' || edit.kind === 'remove-tag' ? normalizeTag(edit.value) : edit.value.trim()
+    if (!value || selected.size === 0) return 0
+    const key = value.toLowerCase()
+    let count = 0
+    const clips = get().clips.map((clip) => {
+      if (!selected.has(clip.id)) return clip
+      switch (edit.kind) {
+        case 'add-tag': {
+          const tags = normalizeTags([...clip.tags, value])
+          if (tags.length === clip.tags.length) return clip
+          count++
+          return { ...clip, tags }
+        }
+        case 'remove-tag': {
+          const tags = clip.tags.filter((tag) => tag.toLowerCase() !== key)
+          if (tags.length === clip.tags.length) return clip
+          count++
+          return { ...clip, tags }
+        }
+        case 'append-note': {
+          const notes = clampNotes(clip.notes ? `${clip.notes}\n${value}` : value)
+          if (clip.notes === notes) return clip
+          count++
+          return { ...clip, notes }
+        }
+        case 'set-color':
+          if (clip.color === value || !/^#[\da-f]{6}$/i.test(value)) return clip
+          count++
+          return { ...clip, color: value }
+      }
+    })
+    if (count > 0) set({ clips })
+    return count
   },
 }))

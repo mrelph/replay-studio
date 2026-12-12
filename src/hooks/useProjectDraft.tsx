@@ -1,3 +1,4 @@
+import { captureCoaching, subscribeCoaching } from '@/utils/projectCoaching'
 import { useGraphicsStore } from '@/stores/graphicsStore'
 import { useMicrophone } from '@/voice/microphone'
 import { projectVideoReference, rememberProject } from '@/utils/recentProjects'
@@ -24,6 +25,7 @@ async function snapshot(path: string | null) {
   const project = serializeProject(useDrawingStore.getState().annotations, path, inPoint, outPoint,
     undefined, useClipStore.getState().clips, useSpeedStore.getState().regions,
     undefined, undefined, useCameraStore.getState().keys, useReelStore.getState().reels)
+  captureCoaching(project)
   const graphics = useGraphicsStore.getState()
   if (graphics.configured) project.graphics = graphics.kit
   project.sourceDuration = useVideoStore.getState().duration || undefined
@@ -106,6 +108,7 @@ export function useProjectDraft() {
       useSpeedStore.subscribe((a, b) => { if (a.regions !== b.regions) edited() }),
       useVoiceStore.subscribe((a, b) => { if (a.clips !== b.clips || a.mixLevels !== b.mixLevels || a.duck !== b.duck) edited() }),
       useGraphicsStore.subscribe(edited),
+      subscribeCoaching(edited),
       useCameraStore.subscribe((a, b) => { if (a.keys !== b.keys) edited() }),
       useReelStore.subscribe((a, b) => { if (a.reels !== b.reels) edited() }),
       useAppStore.subscribe((a, b) => { if (a.exportRunning !== b.exportRunning) syncGuard() }),

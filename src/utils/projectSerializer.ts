@@ -1,3 +1,6 @@
+import { readSmartCollections, type SmartCollection } from '@/stores/smartCollectionStore'
+import { readTeamProfile, type TeamProfile } from '@/stores/teamProfileStore'
+import { parsePlayerFeedback, type PlayerFeedback } from '@/stores/feedbackStore'
 import { readKit, type GraphicsKit } from '@/stores/graphicsStore'
 import { parseGraphicTitle, type GraphicTitle } from './titleGraphics'
 import type { SpotlightLighting } from '@/export/annotationMotion'
@@ -25,6 +28,7 @@ export interface SerializedAnnotation {
   drawIn?: number
   revealDelay?: number
   sequenceOrder?: number
+  baseOpacity?: number
   pulse?: boolean
   spotlightLighting?: SpotlightLighting
   sequencePause?: number
@@ -95,6 +99,9 @@ export interface ProjectData {
   modifiedAt: string
   videoPath?: string
   graphics?: GraphicsKit
+  teamProfile?: TeamProfile
+  smartCollections?: SmartCollection[]
+  playerFeedback?: PlayerFeedback[]
   sourceDuration?: number
   audioMix?: { game: number; narration: number; duck: 'off' | 'low' | 'full' }
   inPoint: number | null
@@ -376,6 +383,7 @@ export function serializeProject(
         revealDelay: ann.revealDelay,
         sequenceOrder: ann.sequenceOrder,
         sequencePause: ann.sequencePause,
+        baseOpacity: ann.baseOpacity,
         pulse: ann.pulse,
         spotlightLighting: ann.spotlightLighting,
         dashed: ann.dashed,
@@ -478,6 +486,9 @@ export function importProjectFromJSON(json: string): ProjectData {
     if (data.voiceRecordings !== undefined && !Array.isArray(data.voiceRecordings)) data.voiceRecordings = []
 
     if (data.graphics !== undefined) data.graphics = readKit(data.graphics)
+    if (data.teamProfile !== undefined) data.teamProfile = readTeamProfile(data.teamProfile)
+    if (data.smartCollections !== undefined) data.smartCollections = readSmartCollections(data.smartCollections)
+    if (data.playerFeedback !== undefined) data.playerFeedback = parsePlayerFeedback(data.playerFeedback)
     const mix = data.audioMix
     if (mix && (![mix.game, mix.narration].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
       || !['off', 'low', 'full'].includes(mix.duck))) delete data.audioMix

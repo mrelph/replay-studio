@@ -3,6 +3,7 @@ import { ChevronDown, Settings2, Users } from 'lucide-react'
 import { Button, Kbd, toast } from '@/components/ui'
 import { findCoachingPreset, parseCoachingHotkey, useCoachingStore } from '@/stores/coachingStore'
 import { eventToBinding, useShortcutsStore } from '@/stores/shortcutsStore'
+import { useTeamProfileStore } from '@/stores/teamProfileStore'
 import { MAX_TAGS_PER_CLIP } from '@/utils/clipTags'
 import CoachingSettings from './CoachingSettings'
 import { markCoachingMoment } from './markMoment'
@@ -35,6 +36,11 @@ export function PlayerPicker({ label, roster, selected, onToggle }: {
 }
 
 export default function CoachingPanel() {
+  const scopeVersion = useTeamProfileStore((state) => state.scopeVersion)
+  return <CoachingControls key={scopeVersion} />
+}
+
+function CoachingControls() {
   const roster = useCoachingStore((s) => s.roster)
   const presets = useCoachingStore((s) => s.presets)
   const shortcutDefinitions = useShortcutsStore((s) => s.shortcuts)

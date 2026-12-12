@@ -29,6 +29,7 @@ export interface AnnotationTimingInput {
   fadeOut?: number
   drawIn?: number
   revealDelay?: number
+  baseOpacity?: number
   pulse?: boolean
 }
 
@@ -94,5 +95,5 @@ export function annotationStateAt(annotation: AnnotationTimingInput, t: number, 
     opacity = Math.max(0.2, timeToEnd / fadeOut)
   }
 
-  return { visible: true, opacity }
+  return { visible: true, opacity: opacity * (annotation.baseOpacity ?? 1) }
 }

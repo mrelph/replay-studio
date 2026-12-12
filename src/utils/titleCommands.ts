@@ -1,6 +1,6 @@
 import type { fabric } from 'fabric'
 import { useDrawingStore, type Annotation } from '@/stores/drawingStore'
-import type { GraphicsKit } from '@/stores/graphicsStore'
+import { useGraphicsStore, type GraphicsKit } from '@/stores/graphicsStore'
 import { useToolStore } from '@/stores/toolStore'
 import { useVideoStore } from '@/stores/videoStore'
 import { buildTitle, placeTitle, readGraphicTitle, titleTimelineName, type GraphicTitle } from './titleGraphics'
@@ -35,6 +35,7 @@ function replaceTitle(canvas: fabric.Canvas, annotation: Annotation, replacement
 
 export async function commitTitle(title: GraphicTitle, kit: GraphicsKit, selection?: Annotation): Promise<void> {
   const { canvas, activeLayerId, isRestoring, restoreToken } = useDrawingStore.getState()
+  const { teamRevision } = useGraphicsStore.getState()
   if (!canvas || isRestoring) throw new Error('Open a video before placing a graphic.')
 
   const video = useVideoStore.getState()
@@ -58,6 +59,7 @@ export async function commitTitle(title: GraphicTitle, kit: GraphicsKit, selecti
 
   const state = useDrawingStore.getState()
   if (state.canvas !== canvas || state.isRestoring || state.restoreToken !== restoreToken || useVideoStore.getState().videoElement !== video.videoElement) return
+  if (useGraphicsStore.getState().teamRevision !== teamRevision) return
   const liveSelection = selection && state.annotations.find((item) => item.id === selection.id && item.object === selection.object)
   if (selection && !liveSelection) return
   const group = buildTitle(title, kit, logo)

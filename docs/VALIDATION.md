@@ -47,3 +47,16 @@ These are measurements from one source on one machine, with the original HEVC vi
 After `npx vite build`, run `npx electron scripts/validate-graphics.cjs`. This uses an isolated profile, a temporary download folder and a generated four-second black video. The test imports a magenta PNG, saves a local kit, adds a lower third and logo, changes the project to Coaching and reopens the saved project. It decodes a frame of the annotated MP4 and checks for both magenta logo pixels and white text pixels.
 
 For visual review, draw a corridor, a defensive triangle and a comparison pair. Confirm the first trace is solid and the second dashed. Undo and redo the pair, then compare their spacing and colors after reopening. Select a ring and a spotlight to check pulse, glow and dimming against a bright rink. Stagger several graphics on the same frame and check the exported freeze against playback. Repeat with a portrait crop and on Windows and Linux before release. At the lowest export detail level, dense projects can simplify pulse and draw-on effects.
+
+## Coaching workflows
+
+With dependencies installed and `ffprobe` on the path, build the production bundles and run the Electron checks in a desktop session.
+
+```sh
+npx vite build
+for check in studio graphics profiles smart coaching feedback; do
+  env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron "scripts/validate-$check.cjs" || exit 1
+done
+```
+
+The checks exercise editing, rendered graphics, team switching, filtered clip review, workspace layouts, project recovery of coaching data, individual MP4 and PDF output, cancellation and retry. Use the full-game benchmark above to check long recordings separately.

@@ -24,6 +24,8 @@ export interface ExportClipsDialogProps {
   onClose: () => void
   /** The loaded video's local-video:// URL. */
   videoSrc: string
+  /** Initial selection from the library, in the project's clip order. */
+  initialClipIds?: string[]
 }
 
 type ClipStatus =
@@ -95,7 +97,7 @@ function statusLabel(status: ClipStatus | undefined): string {
   }
 }
 
-export default function ExportClipsDialog({ onClose, videoSrc }: ExportClipsDialogProps) {
+export default function ExportClipsDialog({ onClose, videoSrc, initialClipIds }: ExportClipsDialogProps) {
   const clips = useClipStore((s) => s.clips)
   const annotations = useDrawingStore((s) => s.annotations)
   const speedRegions = useSpeedStore((s) => s.regions)
@@ -103,9 +105,10 @@ export default function ExportClipsDialog({ onClose, videoSrc }: ExportClipsDial
 
   const { sourcePath, probe, error: probeError, loading: loadingProbe } = useVideoProbe(videoSrc)
 
-  const [selected, setSelected] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(clips.map((c) => [c.id, true]))
-  )
+  const [selected, setSelected] = useState<Record<string, boolean>>(() => {
+    const ids = initialClipIds ? new Set(initialClipIds) : null
+    return Object.fromEntries(clips.map((clip) => [clip.id, ids?.has(clip.id) ?? true]))
+  })
   /** Lowercased tags currently active in the "Select by tag" row (empty = not filtering). */
   const [tagFilters, setTagFilters] = useState<Set<string>>(new Set())
   const [quality, setQuality] = useState<ClipExportQuality>('high')
@@ -126,11 +129,11 @@ export default function ExportClipsDialog({ onClose, videoSrc }: ExportClipsDial
     setSelected((prev) => {
       const next: Record<string, boolean> = {}
       for (const clip of clips) {
-        next[clip.id] = clip.id in prev ? prev[clip.id] : true
+        next[clip.id] = clip.id in prev ? prev[clip.id] : initialClipIds === undefined
       }
       return next
     })
-  }, [clips])
+  }, [clips, initialClipIds])
 
   const selectedClips = useMemo(
     () => clips.map((clip, index) => ({ clip, nn: index + 1 })).filter(({ clip }) => selected[clip.id]),

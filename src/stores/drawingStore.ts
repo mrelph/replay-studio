@@ -21,6 +21,7 @@ export interface Annotation {
   revealDelay?: number
   sequenceOrder?: number
   sequencePause?: number
+  baseOpacity?: number
   pulse?: boolean
   spotlightLighting?: SpotlightLighting
   dashed?: boolean
@@ -50,6 +51,7 @@ interface AnnotationSnapshot {
   revealDelay?: number
   sequenceOrder?: number
   sequencePause?: number
+  baseOpacity?: number
   pulse?: boolean
   spotlightLighting?: SpotlightLighting
   dashed?: boolean
@@ -156,6 +158,7 @@ function snapshotMetadata(annotation: Annotation): AnnotationSnapshot {
     revealDelay: annotation.revealDelay,
     sequenceOrder: annotation.sequenceOrder,
     sequencePause: annotation.sequencePause,
+    baseOpacity: annotation.baseOpacity,
     pulse: annotation.pulse,
     spotlightLighting: annotation.spotlightLighting,
     dashed: annotation.dashed,

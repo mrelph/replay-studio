@@ -4,6 +4,7 @@ import { useRef, useEffect, useState, useCallback } from 'react'
 import { useVideoStore } from '@/stores/videoStore'
 import { useDrawingStore } from '@/stores/drawingStore'
 import { useWaveformStore } from '@/stores/waveformStore'
+import { advanceClipReview, clipReviewControls, onClipReviewPlay, onClipReviewSeek, releaseClipReview, useClipReviewStore } from '@/stores/clipReviewStore'
 import VideoControls from './VideoControls'
 import { Button, toast } from '@/components/ui'
 import { Gauge, LoaderCircle } from 'lucide-react'
@@ -183,6 +184,7 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
     }
     // timeupdate comes about 4 times a second; while a playing clip or a hold lies ahead, the frame check runs on every frame.
     const watched = () => {
+      if (clipReviewControls(video)) return true
       const { clips } = useVoiceStore.getState()
       if (hasVoiceAhead(clips, voiceCursorRef.current)) return true
       const holds = playerHolds(useDrawingStore.getState().annotations, clips, useVideoStore.getState().fps)
@@ -190,9 +192,14 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
     }
     const voiceFrames = createFrameLoop(video, () => {
       if (!forwardPlayback()) return false
+      if (advanceClipReview(video)) {
+        setCurrentTime(video.currentTime)
+        return forwardPlayback()
+      }
+      if (video.seeking && clipReviewControls(video)) return true
       // The out point is timeupdate's to enforce.
       const { outPoint } = useVideoStore.getState()
-      if (outPoint !== null && video.currentTime >= outPoint) return false
+      if (!clipReviewControls(video) && outPoint !== null && video.currentTime >= outPoint) return false
       fireCrossedHold()
       return forwardPlayback() && watched()
     })
@@ -260,7 +267,7 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
         useVideoStore.getState().endAutoHold()
         // Don't auto-resume past the out point; respect looping instead.
         const { outPoint, isLooping, inPoint } = useVideoStore.getState()
-        if (outPoint !== null && video.currentTime >= outPoint) {
+        if (!clipReviewControls(video) && outPoint !== null && video.currentTime >= outPoint) {
           if (isLooping) {
             video.currentTime = inPoint ?? 0
             video.play()
@@ -290,10 +297,14 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
 
     const handleTimeUpdate = () => {
       if (transition.current) return
+      if (advanceClipReview(video)) {
+        setCurrentTime(video.currentTime)
+        return
+      }
       const { inPoint, outPoint, isLooping } = useVideoStore.getState()
 
       // Enforce out point: when playback reaches the out point, loop or pause
-      if (outPoint !== null && video.currentTime >= outPoint) {
+      if (!clipReviewControls(video) && outPoint !== null && video.currentTime >= outPoint) {
         if (isLooping) {
           video.currentTime = inPoint ?? 0
         } else {
@@ -304,7 +315,7 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
 
       setCurrentTime(video.currentTime)
 
-      if (!video.paused) fireCrossedHold()
+      if (!video.paused && (!video.seeking || !clipReviewControls(video))) fireCrossedHold()
       lastTimeRef.current = video.currentTime
       // Never back: a clip the frame check started must not start again.
       voiceCursorRef.current = Math.max(voiceCursorRef.current, video.currentTime)
@@ -328,6 +339,7 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
         isFreezeSeekRef.current = false
         return
       }
+      onClipReviewSeek(video)
       // The element has already moved; the last timeupdate is where the recording stopped.
       useVideoStore.getState().endSlowRecording(lastTimeRef.current)
       voiceFrames.stop()
@@ -368,6 +380,7 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
     }
 
     const handlePlay = () => {
+      onClipReviewPlay(video)
       setIsPlaying(true)
       useVideoStore.getState().setPendingPreview(null)
       const held = heldRef.current
@@ -438,6 +451,12 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
       }
     }
     const handleEnded = () => {
+      if (clipReviewControls(video)) {
+        advanceClipReview(video, true)
+        setCurrentTime(video.currentTime)
+        setIsPlaying(!video.paused)
+        return
+      }
       handleEnding()
       if (!useVideoStore.getState().isLooping) {
         setIsPlaying(false)
@@ -466,6 +485,9 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
     video.addEventListener('emptied', handleEmptied)
     if (video.readyState >= 1) handleLoadedMetadata()
     useVideoStore.getState().setInterceptPlay(interceptPlay)
+    const unsubscribeReview = useClipReviewStore.subscribe((state, previous) => {
+      if (state.review && state.review.clipIds !== previous.review?.clipIds) watchVoiceFrames()
+    })
     // Pressing Freeze while an existing freeze is playing out takes it over:
     // stop the auto-resume so the coach's own timing replaces its length.
     // Starting a drawing clears the hold, which stops the auto-resume too.
@@ -481,6 +503,7 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
       }
       const shuttleBegan = state.shuttleBaseRate !== null && prev.shuttleBaseRate === null
       if ((state.reverseRate > 0 && prev.reverseRate === 0) || shuttleBegan) {
+        releaseClipReview(video)
         voiceFrames.stop()
         stopVoice()
       }
@@ -499,6 +522,8 @@ export default function VideoPlayer({ src, sourcePath, onVideoRef, children }: V
       video.removeEventListener('seeking', handleSeeking)
       video.removeEventListener('emptied', handleEmptied)
       useVideoStore.getState().setInterceptPlay(null)
+      unsubscribeReview()
+      releaseClipReview(video)
       unsubscribeFreeze()
       unsubscribeMix()
       voiceFrames.stop()

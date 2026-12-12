@@ -157,6 +157,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       console.error('reelReleasePreview error:', err);
     }
   },
+  createFeedbackFolder: (folder) => ipcRenderer.invoke('feedback:createFolder', folder),
+  exportFeedbackSummary: (request) => ipcRenderer.invoke('feedback:summary', request),
+  cancelFeedbackSummary: (jobId) => ipcRenderer.invoke('feedback:cancelSummary', jobId),
   onReelProgress: (callback) => {
     ipcRenderer.on('reel:progress', (_, progress) => callback(progress));
   },

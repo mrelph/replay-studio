@@ -154,3 +154,11 @@ describe('fade-in during an automatic hold', () => {
     expect(annotationStateAt(zone, 5.9, undefined, 2).opacity).toBeCloseTo(0.1 / 0.15)
   })
 })
+
+it('retains the inspector opacity while scrubbing and applying fades', () => {
+  const graphic = { startTime: 2, endTime: 5, fadeIn: 1, fadeOut: 1, baseOpacity: 0.6 }
+  expect(annotationStateAt(graphic, 1).opacity).toBe(0)
+  expect(annotationStateAt(graphic, 2).opacity).toBeCloseTo(0.3)
+  expect(annotationStateAt(graphic, 3).opacity).toBeCloseTo(0.6)
+  expect(annotationStateAt(graphic, 4.5).opacity).toBeCloseTo(0.3)
+})

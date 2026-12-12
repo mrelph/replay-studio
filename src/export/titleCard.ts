@@ -22,6 +22,7 @@ export interface TitleCardInput {
   total: number
   name: string
   tags: string[]
+  eyebrow?: string
 }
 
 /** Width of `text` in `font` (a CSS font shorthand). */
@@ -154,7 +155,7 @@ export function layoutTitleCard(input: TitleCardInput, measure: MeasureText): Ti
     counterSize + counterGap + ruleHeight + ruleGap + nameLines.length * nameLineHeight + chipsGap + chipsHeight
   let y = Math.round((H - blockHeight) / 2)
 
-  const texts: CardText[] = [{ text: `${input.number} / ${input.total}`, font: counterFont, color: MUTED, x: centerX, y }]
+  const texts: CardText[] = [{ text: input.eyebrow ?? `${input.number} / ${input.total}`, font: counterFont, color: MUTED, x: centerX, y }]
   y += counterSize + counterGap
   const ruleWidth = Math.round(W * 0.05)
   const rule = { x: Math.round(centerX - ruleWidth / 2), y, width: ruleWidth, height: ruleHeight, color: ACCENT }

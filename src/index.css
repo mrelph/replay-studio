@@ -119,3 +119,40 @@ body {
     font-size: 13px;
   }
 }
+
+.workspace-inspector {
+  width: min(var(--inspector-width), max(300px, 100vw - 470px));
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.workspace-inspector .editor-inspector { flex: 1; }
+.timeline-actions button { min-height: 30px; }
+.graphic-properties .flex-wrap { gap: 0.7rem; }
+.graphic-properties input, .graphic-properties select { min-height: 30px; }
+.graphic-properties select { max-width: 155px; }
+.graphic-properties span { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-inspector .editor-inspector { animation: fade-in-up 130ms ease-out; }
+}
+@media (max-height: 700px) {
+  .timeline-actions button { min-height: 26px; }
+  .timeline-actions > div { column-gap: 2px; }
+}
+
+/* Spread transport and range controls across two balanced rows on small screens. */
+@container (max-width: 925px) {
+  .transport-buttons { width: 100%; justify-content: center; }
+  .transport-row { justify-content: space-evenly; }
+}
+@container (max-width: 510px) {
+  .transport-row { column-gap: 2px; }
+  .transport-buttons { gap: 1px; justify-content: space-between; }
+  .transport-buttons button, .transport-actions button { min-width: 24px; padding-inline: 3px; margin-inline: 0; }
+  .transport-buttons > div.w-px, .transport-actions > div.w-px { display: none; }
+  .transport-buttons select { max-width: 58px; }
+  .transport-actions { gap: 1px; }
+  .transport-actions button { width: auto; }
+  .transport-actions button[title^="Mark moment"] { padding-inline: 6px; }
+}

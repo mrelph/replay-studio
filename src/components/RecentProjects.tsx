@@ -3,7 +3,7 @@ import { FileVideo, X } from 'lucide-react'
 import { forgetProject, projectCovers } from '@/utils/recentProjects'
 import { toast } from './ui'
 
-export default function RecentProjects({ open }: { open: (file: string) => void }) {
+export default function RecentProjects({ open, compact }: { open: (file: string) => void; compact?: boolean }) {
   const [files, setFiles] = useState<string[]>([])
   const [covers] = useState(projectCovers)
   useEffect(() => {
@@ -12,7 +12,7 @@ export default function RecentProjects({ open }: { open: (file: string) => void 
   if (!files.length) return null
   return <section className="mt-6 text-left">
     <h3 className="text-sm font-medium text-text-tertiary mb-2">Recent projects</h3>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <div className={compact ? "grid grid-cols-1 gap-2" : "grid grid-cols-1 sm:grid-cols-2 gap-2"}>
       {files.map(file => {
         const name = file.split(/[\\/]/).pop()
         return <div key={file} className="flex min-w-0 items-center rounded-lg border border-border-subtle bg-surface-elevated hover:border-accent">

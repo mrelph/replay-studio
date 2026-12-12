@@ -324,7 +324,7 @@ export default function VideoControls() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <div className="transport-row flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         {/* Left controls - Transport */}
         <div className="transport-buttons flex flex-wrap items-center gap-0.5">
           <IconButton onClick={jumpToStart} title={`Jump to Start (${goToStartKeyLabel})`} size="sm">
@@ -370,6 +370,7 @@ export default function VideoControls() {
 
           {/* Playback speed */}
           <Select
+            aria-label="Playback speed"
             value={playbackRate}
             onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
           >
@@ -397,7 +398,7 @@ export default function VideoControls() {
         </div>
 
         {/* Right controls - In/Out, Volume, Fullscreen */}
-        <div className="flex items-center gap-0.5 flex-shrink-0">
+        <div className="transport-actions flex items-center gap-0.5 flex-shrink-0">
           <button
             className="flex items-center gap-1 rounded-md bg-accent-subtle text-accent text-xs font-semibold h-8 px-2 mr-1 hover:ring-1 hover:ring-accent"
             title={`Mark moment (${markKeyLabel})`}

@@ -6,6 +6,15 @@ A desktop video markup app with telestrator-style drawing tools for annotating, 
 
 Replay Studio is an Electron app. Load a video, draw on it, cut clips, and export MP4 or GIF with the drawings burned in. It suits sports analysis, coaching feedback, tutorials and content creation. The default ice-hockey-friendly tools (player rings, zones, callouts) are aimed at game footage, but nothing limits it to that.
 
+## Coaching workflow
+
+1. Open **Library** to set up the team, roster, lines, coaching buttons and game details. Save the team to the local library for reuse.
+2. In **Review**, mark plays and tag players. Save a smart collection to revisit matching clips as the game develops.
+3. In **Teach**, add graphics and narration. Check any narration on shared plays before sending feedback.
+4. In **Produce → Player feedback**, review each player’s tagged plays, add comments and objectives, then export individual MP4s with optional PDF summaries. The studio uses all matching roster tags in the project regardless of the current clip filters.
+
+Save the project to keep its team snapshot and all players’ notes. Share only the relevant exported files with each player. See **Help → User Guide** for step-by-step instructions.
+
 ## Broadcast graphics
 
 Open **Graphics → Look** to choose Broadcast, Coaching or Minimal. Pick colors, add a team name and upload a logo. **Apply look** can style future drawings, restyle the project while preserving drawing colors, or recolor existing drawings. One Undo restores the previous look.

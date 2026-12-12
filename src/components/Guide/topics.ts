@@ -22,6 +22,54 @@ export const topics: Topic[] = [
     tip: 'Keep this guide beside the editor. Click back in the editor before using a shortcut to control the game.',
   },
   {
+    title: 'Workspaces and favorites',
+    intro: 'Switch workspaces as you move from watching a game to preparing feedback.',
+    steps: [
+      ['Pick a layout', 'Use Review to mark and tag clips, Teach to draw and narrate, Produce to build reels and export, and Library to manage teams and games. Click the current workspace to reopen its default panel.'],
+      ['Adjust the view', 'Drag the edge of the inspector or the top of the timeline. Each workspace remembers its own sizes and filmstrip visibility. Click an open panel button to collapse it.'],
+      ['Find a tool', 'Open the command palette with Cmd+K on Mac or Ctrl+K elsewhere. Star a tool there or right-click it in the toolbar to change your favorites.'],
+      ['Refine a drawing', 'Select a graphic on the picture and open Graphics → Edit to change its properties.'],
+    ],
+    keys: ['tool.select', 'clip.markMoment'],
+    tip: 'If you assigned that key combination to another action, use the command palette button instead.',
+  },
+  {
+    title: 'Team profiles',
+    intro: 'Keep a reusable roster and visual identity for each team.',
+    steps: [
+      ['Start a profile', 'Choose Library → Team profiles → New team. Check the settings copied from your personal setup. Enter the name, season and opponent, choose colors and a logo, then click Apply team details.'],
+      ['Prepare the bench', 'Use Roster to add player numbers and positions. Set up lines and pairs in Lines, then customize tagging buttons in Coaching.'],
+      ['Brand a game', 'Open Graphics → Titles and choose the Matchup starter. Check the opponent before placing the title.'],
+      ['Keep both copies', 'Save to library keeps a reusable copy on this computer. Save Project includes the current team with the game. Update the library copy when you want to reuse changes in future games.'],
+    ],
+    keys: [],
+    tip: 'When opening an older game, check its season before updating your library copy.',
+  },
+  {
+    title: 'Smart collections and clip review',
+    intro: 'Build a collection that updates as you tag more plays.',
+    steps: [
+      ['Narrow the list', 'In Clips, search names, players or notes. Pick a player and a play tag. Match All requires both tags. Match Any includes clips with either tag.'],
+      ['Save a collection', 'Save the filters as a smart collection. Reopen it after tagging more clips to see the new matches. Switch between grid and list to check the results.'],
+      ['Review plays', 'Focus the clip list. Use Up and Down to move, Enter to play and Escape to stop review. Turn on continuous playback to watch the sequence.'],
+      ['Edit together', 'Select several clips to add or remove tags, append a note or change color. Use the Reel builder or Export clips to work with the filtered set.'],
+    ],
+    keys: ['clip.markMoment'],
+    tip: 'Use Positive, Improvement and Teaching to distinguish what to repeat from what to work on.',
+  },
+  {
+    title: 'Player Feedback Studio',
+    intro: 'Turn roster tags into a separate teaching reel for each player.',
+    steps: [
+      ['Check the plays', 'Tag clips with roster players. Open Produce → Player feedback. The studio uses all tagged clips in the project, even those hidden by filters.'],
+      ['Personalize each package', 'Select a player, review the intro, reorder or exclude plays, and add objectives and comments. A shared play has one classification across players.'],
+      ['Choose what to share', 'Existing timeline narration is audible to every recipient of that segment when included. Choose the optional PDF for player comments, objectives and stills from the rendered video.'],
+      ['Export and verify', 'Select recipients and an output folder. Each new batch gets a separate folder. After cancelling, use Retry unfinished with the same settings to keep completed files. Check each package before sending it.'],
+    ],
+    keys: [],
+    tip: 'The editable project contains feedback for all players. Share only the intended player’s MP4 and PDF.',
+  },
+  {
     title: 'Playback and workspace',
     intro: 'Use the upper slider for the whole game and the lower timeline for detailed edits.',
     steps: [

@@ -1,11 +1,15 @@
+import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { bindingToString, useShortcutsStore } from '@/stores/shortcutsStore'
+import { TOOL_ACTION_MAP } from '@/hooks/useKeyboardShortcuts'
+import { TOOL_GROUPS } from './toolGroups'
 import { useCallback, useEffect, useId, useReducer, useRef, useState, type Ref } from 'react'
 import {
-  MousePointer2, Pen, Minus, ArrowUpRight, Redo, Square, Circle, Type,
-  Sun, ZoomIn, Undo2, Redo2, Trash2, Eraser, Bold, Italic, Underline, Plus,
-  RectangleHorizontal, CircleDot, Pentagon, MessageSquareText, ChevronRight, X, Route, Hash,
-  ArrowRightFromLine, Triangle, GitFork, type LucideIcon,
+  Minus, Type, Star,
+  Undo2, Redo2, Trash2, Bold, Italic, Underline, Plus,
+  RectangleHorizontal, ChevronRight, X,
+
 } from 'lucide-react'
-import { useToolStore, PRESET_COLORS, STROKE_WIDTHS, type ToolType } from '@/stores/toolStore'
+import { useToolStore, PRESET_COLORS, STROKE_WIDTHS } from '@/stores/toolStore'
 import { useDrawingStore } from '@/stores/drawingStore'
 import { useGraphicsStore } from '@/stores/graphicsStore'
 import { fabric } from '@/lib/fabric'
@@ -32,40 +36,6 @@ const ANNOTATION_STYLES: { value: AnnotationStyle; label: string; title: string 
 const LINE_DASHES: { value: LineDash; label: string; title: string }[] = [
   { value: 'solid', label: 'Solid', title: 'Solid lines, arrows and pen strokes (D)' },
   { value: 'dashed', label: 'Dashed', title: 'Dashed lines, arrows and pen strokes: a pass or a skating route (D)' },
-]
-
-const TOOL_GROUPS: { label: string; tools: { tool: ToolType; icon: LucideIcon; label: string; shortcut?: string }[] }[] = [
-  { label: 'Selection', tools: [
-    { tool: 'select', icon: MousePointer2, label: 'Select', shortcut: 'V' },
-  ] },
-  { label: 'Draw', tools: [
-    { tool: 'pen', icon: Pen, label: 'Freehand', shortcut: 'P' },
-    { tool: 'line', icon: Minus, label: 'Line', shortcut: 'Shift+L' },
-    { tool: 'arrow', icon: ArrowUpRight, label: 'Arrow', shortcut: 'A' },
-    { tool: 'arc-arrow', icon: Redo, label: 'Arc Arrow', shortcut: 'Shift+A' },
-    { tool: 'pass', icon: Route, label: 'Passing Lane', shortcut: 'Shift+P' },
-    { tool: 'erase', icon: Eraser, label: 'Eraser', shortcut: 'E' },
-  ] },
-  { label: 'Shapes and text', tools: [
-    { tool: 'rectangle', icon: Square, label: 'Rectangle', shortcut: 'R' },
-    { tool: 'circle', icon: Circle, label: 'Ellipse', shortcut: 'C' },
-    { tool: 'text', icon: Type, label: 'Text', shortcut: 'T' },
-  ] },
-  { label: 'Field', tools: [
-    { tool: 'ring', icon: CircleDot, label: 'Player Ring', shortcut: 'G' },
-    { tool: 'badge', icon: Hash, label: 'Player Number', shortcut: 'Shift+B' },
-    { tool: 'zone', icon: Pentagon, label: 'Zone', shortcut: 'Z' },
-    { tool: 'callout', icon: MessageSquareText, label: 'Callout', shortcut: 'Shift+T' },
-  ] },
-  { label: 'Tactics', tools: [
-    { tool: 'passing-corridor', icon: ArrowRightFromLine, label: 'Passing Corridor', shortcut: 'Shift+F' },
-    { tool: 'defensive-triangle', icon: Triangle, label: 'Defensive Triangle', shortcut: 'Shift+D' },
-    { tool: 'route-comparison', icon: GitFork, label: 'Route Comparison', shortcut: 'Shift+R' },
-  ] },
-  { label: 'Effects', tools: [
-    { tool: 'spotlight', icon: Sun, label: 'Spotlight', shortcut: 'S' },
-    { tool: 'magnifier', icon: ZoomIn, label: 'Zoom Lens', shortcut: 'Shift+M' },
-  ] },
 ]
 
 const RAIL_BUTTON = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-30 disabled:cursor-default'
@@ -155,6 +125,14 @@ const COLOR_NAMES: Record<string, string> = {
 }
 
 export default function DrawingToolbar() {
+  const { favorites, favorite } = useWorkspaceStore()
+  const bindings = useShortcutsStore(s => s.shortcuts)
+  const shortcuts = new Map(bindings.map(s => [TOOL_ACTION_MAP[s.action], bindingToString(s.binding)]))
+  const pinned = TOOL_GROUPS.flatMap(group => group.tools).filter(t => favorites.includes(t.tool))
+  const groups = pinned.length ? [
+    { label: 'Favorites', tools: pinned },
+    ...TOOL_GROUPS.map(group => ({ ...group, tools: group.tools.filter(t => !favorites.includes(t.tool)) })).filter(group => group.tools.length),
+  ] : TOOL_GROUPS
   const {
     currentTool, strokeColor, strokeWidth, annotationStyle, stayPreset, textFormat, lineDash, graphicsPresetId, teamColors, badgeNumber,
     setCurrentTool, setStrokeColor, setStrokeWidth, setAnnotationStyle, setStayPreset, setTextFormat, setLineDash,
@@ -553,20 +531,22 @@ export default function DrawingToolbar() {
       </div>
 
       <div className="scrollbar-narrow min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]">
-        {TOOL_GROUPS.map(({ label, tools }) => (
+        {groups.map(({ label, tools }) => (
           <div key={label} role="group" aria-label={label} className="mx-1 flex flex-col items-center gap-0.5 border-b border-border-subtle py-1 last:border-b-0">
-            {tools.map(({ tool, icon: Icon, label: toolLabel, shortcut }) => (
+            {tools.map(({ tool, icon: Icon, label: toolLabel }) => (
               <button
                 key={tool}
                 ref={currentTool === tool ? activeToolRef : undefined}
                 type="button"
-                className={`${RAIL_BUTTON} ${currentTool === tool ? 'bg-accent text-accent-text shadow-sm' : RAIL_IDLE}`}
+                className={`${RAIL_BUTTON} relative ${currentTool === tool ? 'bg-accent text-accent-text shadow-sm' : RAIL_IDLE}`}
+                onContextMenu={event => { event.preventDefault(); favorite(tool) }}
                 onClick={() => setCurrentTool(tool)}
-                title={shortcut ? `${toolLabel} (${shortcut})` : toolLabel}
+                title={`${toolLabel}${shortcuts.has(tool) ? ' (' + shortcuts.get(tool) + ')' : ''} · Right-click to ${favorites.includes(tool) ? 'unpin' : 'pin'}`}
                 aria-label={toolLabel}
                 aria-pressed={currentTool === tool}
               >
                 <Icon className="h-4 w-4" />
+                {label === 'Favorites' && <Star size={8} fill="currentColor" className="absolute right-0.5 top-0.5" />}
               </button>
             ))}
           </div>
