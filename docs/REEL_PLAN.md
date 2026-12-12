@@ -1,5 +1,7 @@
 # Highlight reel plan
 
+> The original plan below describes the first release. The Highlight Reel Builder now stores named selections, order, title cards and output options in project files (version 1.8). It can render a temporary playable preview before export. See [Quick Start](../QUICK_START.md#build-and-reuse-player-reels).
+
 Feature: join a chosen, ordered set of clips into **one MP4**, so a coach can
 send a single "PK review" or "Player 12" video. Each clip shows its drawings,
 magnifiers and holds. Title cards before clips are optional. The MP4 has a

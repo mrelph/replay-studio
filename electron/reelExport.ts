@@ -117,23 +117,32 @@ interface ReelPart {
 interface ReelJob {
   outputPath: string
   tmpDir: string
+  previewDir: string | null
   format: ReelPartFormat | null
   parts: ReelPart[]
+  assembling: boolean
   child: ChildProcessWithoutNullStreams | null
   cancelled: boolean
 }
 
 const reels = new Map<string, ReelJob>()
+const readyPreviews = new Map<string, { path: string; dir: string }>()
 /** Clip encode jobId -> the reel part it produces. */
 const partJobs = new Map<string, { reelId: string; index: number }>()
 
-/** `outputPath` must already be authorized and canonical (main.ts checks it). */
-export async function startReelJob(outputPath: string): Promise<ReelStartResult> {
-  if (typeof outputPath !== 'string' || !path.isAbsolute(outputPath)) return { ok: false, error: 'Invalid output path' }
+/** A file destination must be authorized and canonical. Null creates a private preview. */
+export async function startReelJob(outputPath: string | null): Promise<ReelStartResult> {
+  if (outputPath !== null && (typeof outputPath !== 'string' || !path.isAbsolute(outputPath))) {
+    return { ok: false, error: 'Invalid output path' }
+  }
+  let rootDir: string | null = null
   let tmpDir: string
   try {
-    tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'replay-reel-'))
+    rootDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'replay-reel-'))
+    tmpDir = outputPath === null ? path.join(rootDir, 'parts') : rootDir
+    if (outputPath === null) await fsp.mkdir(tmpDir)
   } catch (err) {
+    if (rootDir) await removeTempDir(rootDir)
     return { ok: false, error: err instanceof Error ? err.message : 'Could not create a temp directory' }
   }
   let freeBytes: number | null = null
@@ -144,7 +153,16 @@ export async function startReelJob(outputPath: string): Promise<ReelStartResult>
     // Unknown free space is not fatal.
   }
   const reelId = randomUUID()
-  reels.set(reelId, { outputPath, tmpDir, format: null, parts: [], child: null, cancelled: false })
+  reels.set(reelId, {
+    outputPath: outputPath ?? path.join(rootDir, 'preview.mp4'),
+    tmpDir,
+    previewDir: outputPath === null ? rootDir : null,
+    format: null,
+    parts: [],
+    assembling: false,
+    child: null,
+    cancelled: false,
+  })
   return { ok: true, reelId, freeBytes }
 }
 
@@ -164,7 +182,8 @@ export function reserveReelPart(
   const reel = reels.get(reelId)
   if (!reel) return { ok: false, error: 'Unknown reel' }
   if (reel.cancelled) return { ok: false, error: 'Reel was cancelled' }
-  if (reel.child) return { ok: false, error: 'Reel is already being assembled' }
+  if (reel.assembling) return { ok: false, error: 'Reel is already being assembled' }
+  if (reel.previewDir && keptOutputPath !== null) return { ok: false, error: 'Preview parts must be temporary' }
   if (reel.parts.length >= MAX_REEL_PARTS) return { ok: false, error: 'Too many parts for one reel' }
 
   if (reel.format) {
@@ -190,8 +209,10 @@ export function reserveReelPart(
   return { ok: true, index, outputPath: partPath }
 }
 
-export function linkReelPartJob(jobId: string, reelId: string, index: number): void {
+export function linkReelPartJob(jobId: string, reelId: string, index: number): boolean {
+  if (!reels.get(reelId)?.parts[index]) return false
   partJobs.set(jobId, { reelId, index })
+  return true
 }
 
 /** Called when a clip encode job finishes; a successful run marks its reel part ready. */
@@ -207,7 +228,7 @@ export interface AssembleReelInput {
   chapters: ReelChapter[]
 }
 
-/** Joins the finished parts (in reservation order) into the reel MP4 and deletes the temp dir. */
+/** Joins the finished parts in reservation order and releases the intermediate files. */
 export async function assembleReelJob(
   reelId: string,
   input: AssembleReelInput,
@@ -217,13 +238,14 @@ export async function assembleReelJob(
   const reel = reels.get(reelId)
   if (!reel) return { success: false, error: 'Unknown reel' }
   if (reel.cancelled) return { success: false, error: 'Reel was cancelled' }
-  if (reel.child) return { success: false, error: 'Reel is already being assembled' }
+  if (reel.assembling) return { success: false, error: 'Reel is already being assembled' }
   if (!reel.format || reel.parts.length === 0) return { success: false, error: 'Reel has no parts' }
   if (reel.parts.some((part) => !part.done)) return { success: false, error: 'Not every reel part finished encoding' }
 
   const totalFrames = reel.parts.reduce((sum, part) => sum + part.frameCount, 0)
   const chaptersError = validateReelChapters(input?.chapters, totalFrames)
   if (chaptersError) return { success: false, error: chaptersError }
+  reel.assembling = true
 
   const listPath = path.join(reel.tmpDir, 'parts.txt')
   const metadataPath = path.join(reel.tmpDir, 'chapters.txt')
@@ -232,8 +254,10 @@ export async function assembleReelJob(
     await fsp.writeFile(metadataPath, buildChapterMetadata(input.chapters, reel.format.fps))
   } catch (err) {
     await cleanupReel(reelId)
+    if (reel.cancelled) return { success: false, error: 'Cancelled' }
     return { success: false, error: err instanceof Error ? err.message : 'Could not write reel files' }
   }
+  if (reel.cancelled) return { success: false, error: 'Cancelled' }
 
   const args = buildReelAssembleArgs({ listPath, metadataPath, outputPath: reel.outputPath, hasAudio: reel.format.hasAudio })
   const totalDuration = totalFrames / reel.format.fps
@@ -277,10 +301,9 @@ export async function assembleReelJob(
   })
 
   const { code, signal } = await exitPromise
-  const wasCancelled = reel.cancelled
-  await cleanupReel(reelId)
+  await cleanupReel(reelId, !reel.cancelled && code === 0)
 
-  if (wasCancelled) return { success: false, error: 'Cancelled' }
+  if (reel.cancelled) return { success: false, error: 'Cancelled' }
   if (code === 0) return { success: true }
 
   const tail = stderrTail.trim().slice(-800)
@@ -288,18 +311,38 @@ export async function assembleReelJob(
   return { success: false, error: `ffmpeg exited with ${reason}${tail ? `: ${tail}` : ''}` }
 }
 
-async function cleanupReel(reelId: string): Promise<void> {
+async function removeTempDir(dir: string): Promise<void> {
+  try {
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  } catch {
+    // Best effort, including open media handles while the preview closes.
+  }
+}
+
+async function cleanupReel(reelId: string, finished = false): Promise<void> {
   const reel = reels.get(reelId)
   if (!reel) return
   reels.delete(reelId)
   Array.from(partJobs.entries()).forEach(([jobId, link]) => {
     if (link.reelId === reelId) partJobs.delete(jobId)
   })
-  try {
-    await fsp.rm(reel.tmpDir, { recursive: true, force: true })
-  } catch {
-    // Best-effort; a leftover temp dir is not fatal.
+  if (finished && reel.previewDir) {
+    readyPreviews.set(reelId, { path: reel.outputPath, dir: reel.previewDir })
+    await removeTempDir(reel.tmpDir)
+  } else {
+    await removeTempDir(reel.previewDir ?? reel.tmpDir)
   }
+}
+
+export function getReelPreviewPath(reelId: string): string | undefined {
+  return readyPreviews.get(reelId)?.path
+}
+
+export async function releaseReelPreview(reelId: string): Promise<void> {
+  const preview = readyPreviews.get(reelId)
+  if (!preview) return
+  readyPreviews.delete(reelId)
+  await removeTempDir(preview.dir)
 }
 
 /**
@@ -309,7 +352,7 @@ async function cleanupReel(reelId: string): Promise<void> {
  */
 export async function cancelReelJob(reelId: string): Promise<void> {
   const reel = reels.get(reelId)
-  if (!reel) return
+  if (!reel) return releaseReelPreview(reelId)
   reel.cancelled = true
 
   if (reel.child) {
@@ -328,6 +371,8 @@ export async function cancelReelJob(reelId: string): Promise<void> {
     await cleanupReel(reelId)
   }
 
+  if (reel.previewDir) return
+
   // Retry briefly: on Windows the handle can outlive the exit event by a moment.
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
@@ -342,5 +387,8 @@ export async function cancelReelJob(reelId: string): Promise<void> {
 
 /** Cancels every reel. Used on app quit and main-window close. */
 export async function cancelAllReelJobs(): Promise<void> {
-  await Promise.all(Array.from(reels.keys()).map((id) => cancelReelJob(id)))
+  await Promise.all([
+    ...Array.from(reels.keys(), cancelReelJob),
+    ...Array.from(readyPreviews.keys(), releaseReelPreview),
+  ])
 }

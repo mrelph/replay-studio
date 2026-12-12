@@ -191,9 +191,26 @@ describe('clips round-trip and validation', () => {
     const annotation = { id: 'a', object: line, startTime: 0, endTime: 1, layer: 0, toolType: 'line' }
     const before = serializeProject([annotation], '/v.mp4', null, null, 'T').annotations[0].fabricData
     applyReveal(line, 'line', 0.4)
+    const liveDash = line.strokeDashArray
     const after = serializeProject([annotation], '/v.mp4', null, null, 'T').annotations[0].fabricData
+    expect(line.strokeDashArray).toBe(liveDash)
     expect(after).toEqual(before)
     expect((after as Record<string, unknown>).strokeDashArray).toBeUndefined()
+  })
+
+  it('round-trips independent named reel sequences with their own title card settings', () => {
+    const clips = [makeClip({ id: 'a' }), makeClip({ id: 'b' })]
+    const options = { quality: 'high' as const, titleCards: true, cardSeconds: 3, saveIndividual: false, saveEditable: true }
+    const reels = [
+      { id: '1', name: 'Breakout', clipIds: ['b', 'a'], options },
+      { id: '2', name: 'Goal', clipIds: ['a'], options: { ...options, titleCards: false } },
+    ]
+    const saved = serializeProject([], '/v.mp4', null, null, 'T', clips, [], [], [], [], reels)
+    expect(saved.version).toBe('1.8')
+    const loaded = importProjectFromJSON(exportProjectToJSON(saved))
+    expect(loaded.reels).toEqual(reels)
+    reels[0].clipIds.reverse()
+    expect(saved.reels?.[0].clipIds).toEqual(['b', 'a'])
   })
 
   it('round-trips a project with clips through JSON', () => {

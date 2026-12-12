@@ -150,6 +150,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       console.error('reelCancel error:', err);
     }
   },
+  reelReleasePreview: async (reelId) => {
+    try {
+      await ipcRenderer.invoke('reel:releasePreview', reelId);
+    } catch (err) {
+      console.error('reelReleasePreview error:', err);
+    }
+  },
   onReelProgress: (callback) => {
     ipcRenderer.on('reel:progress', (_, progress) => callback(progress));
   },
@@ -197,6 +204,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
       console.error('readFile error:', err);
       return { success: false, error: err instanceof Error ? err.message : 'Read failed' };
     }
+  },
+
+  readRecoveryDraft: () => ipcRenderer.invoke('project:readRecoveryDraft'),
+  writeRecoveryDraft: (content) => ipcRenderer.invoke('project:writeRecoveryDraft', content),
+  discardRecoveryDraft: () => ipcRenderer.invoke('project:discardRecoveryDraft'),
+  setProjectDirty: (dirty) => ipcRenderer.send('project:setDirty', dirty),
+  onProjectCloseRequested: (callback) => {
+    const listener = (_, requestId) => callback(requestId);
+    ipcRenderer.on('project:closeRequested', listener);
+    return () => ipcRenderer.removeListener('project:closeRequested', listener);
+  },
+  respondToProjectClose: (requestId, allowed) => {
+    ipcRenderer.send('project:closeResponse', requestId, allowed);
   },
 
   // Audience view

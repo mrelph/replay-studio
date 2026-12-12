@@ -49,17 +49,17 @@ function deps(result: (id: string) => { success: boolean; error?: string } = () 
   }
 }
 
-const baseOpts = (plan = buildReelPlan(clips, [], 30, { titleCards: true, cardSeconds: 2 })) => ({
+const baseInput = (plan = buildReelPlan(clips, [], 30, { titleCards: true, cardSeconds: 2 })) => ({
   plan,
   probe,
   annotations: [],
   quality: 'high' as const,
   sourcePath: '/v/game.mp4',
-  outputPath: '/out/Reel - Test.mp4',
-  keptClipPaths: null,
   onProgress: vi.fn(),
   signal: new AbortController().signal,
 })
+
+const baseOpts = () => ({ ...baseInput(), outputPath: '/out/Reel - Test.mp4', keptClipPaths: null })
 
 describe('renderReel', () => {
   beforeEach(() => {
@@ -98,6 +98,36 @@ describe('renderReel', () => {
     expect(result.success).toBe(true)
     expect(result.keptClips).toEqual({ a: 'exported', b: 'exported' })
     expect(d.clipCalls[0]).toMatchObject({ outputPath: '/out/01 - A.mp4', reel: { reelId: 'R', keep: true } })
+  })
+
+  it('prepares a temporary preview with the same ordered cards, clip camera, voice, and chapters', async () => {
+    const previewUrl = 'local-video://reel-preview/R'
+    const { api } = mockApi({ reelAssemble: vi.fn(async () => ({ success: true, previewUrl })) })
+    const d = deps()
+    const opts = baseInput()
+    const camera = [{ time: 0.5, x: 0.4, y: 0.4, zoom: 2, ease: 'linear' as const }]
+    const voiceClips = [{ id: 'v', startTime: 0.5, duration: 1, frozen: false, mime: 'audio/webm' }]
+    const result = await renderReel({ ...opts, preview: true, camera, voiceClips }, d)
+
+    expect(result).toEqual({ success: true, keptClips: {}, preview: { reelId: 'R', url: previewUrl } })
+    expect(api.reelStart).toHaveBeenCalledWith({ preview: true })
+    expect(d.renderCardRgba).toHaveBeenCalledTimes(2)
+    expect(d.renderClip).toHaveBeenNthCalledWith(1, expect.objectContaining({ camera, voiceClips, forceAudio: true, reel: { reelId: 'R', keep: false } }))
+    expect(api.reelAssemble).toHaveBeenCalledWith('R', { chapters: opts.plan.chapters })
+  })
+
+  it('releases the preview job when cancellation races a successful join', async () => {
+    const controller = new AbortController()
+    const { api } = mockApi({ reelAssemble: vi.fn(async () => {
+      controller.abort()
+      return { success: true, previewUrl: 'local-video://reel-preview/R' }
+    }) })
+
+    const result = await renderReel({ ...baseInput(), preview: true, signal: controller.signal }, deps())
+
+    expect(result).toEqual({ success: false, error: 'Cancelled', keptClips: {} })
+    expect(api.reelCancel).toHaveBeenCalledOnce()
+    expect(api.reelCancel).toHaveBeenCalledWith('R')
   })
 
   it('stops at a failed clip, cancels the reel and names the clip', async () => {

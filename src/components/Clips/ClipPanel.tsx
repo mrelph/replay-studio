@@ -1,3 +1,4 @@
+import { useReelStore } from '@/stores/reelStore'
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
   ChevronLeft, ChevronRight, ChevronUp, ChevronDown,
@@ -542,6 +543,7 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
     clips, selectedClipId, addClip, updateClip, removeClip, moveClip, selectClip,
     addClipTag, removeClipTag, setClipNotes,
   } = useClipStore()
+  const canBuildReel = useReelStore(state => state.reels.length > 0) || clips.length > 0
   const inPoint = useVideoStore((s) => s.inPoint)
   const outPoint = useVideoStore((s) => s.outPoint)
   const seek = useVideoStore((s) => s.seek)
@@ -731,15 +733,15 @@ export default function ClipPanel({ videoSrc, isOpen, onToggle, onExportClips, o
         </Button>
         <Button
           onClick={() => onExportReel(allTags.filter((tag) => filterTags.has(tag.toLowerCase())))}
-          disabled={clips.length === 0}
+          disabled={!canBuildReel}
           variant="secondary"
           size="sm"
           className="min-h-7"
-          title={clips.length === 0 ? 'Add at least one clip first' : 'Join clips into one highlight reel'}
-          aria-label="Export highlight reel"
+          title={!canBuildReel ? 'Add at least one clip first' : 'Join clips into one highlight reel'}
+          aria-label="Reel builder"
         >
           <Clapperboard className="h-3.5 w-3.5" />
-          Export reel
+          Reel builder
         </Button>
       </div>
     </section>

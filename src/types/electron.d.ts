@@ -6,6 +6,7 @@ import type {
   ClipEncodeRunOptions,
   ClipEncodeProgressEvent,
   ReelAssembleOptions,
+  ReelAssembleResult,
   ReelProgressEvent,
   ReelStartOptions,
   ReelStartResult,
@@ -114,11 +115,12 @@ export interface ElectronAPI {
   removeClipEncodeProgressListener: () => void
 
   // Highlight reel (see docs/REEL_PLAN.md)
-  /** Registers a reel writing to `outputPath` (inside an authorized export folder). Parts are clip jobs started with `reel`. */
+  /** Starts a reel for an authorized export destination or a temporary preview. */
   reelStart: (options: ReelStartOptions) => Promise<ReelStartResult>
   /** Joins the reel's finished parts, in start order, into the MP4 with the given chapters. */
-  reelAssemble: (reelId: string, payload: ReelAssembleOptions) => Promise<ClipExportResult>
+  reelAssemble: (reelId: string, payload: ReelAssembleOptions) => Promise<ReelAssembleResult>
   reelCancel: (reelId: string) => Promise<void>
+  reelReleasePreview: (reelId: string) => Promise<void>
   /** Percent (0-100) of the join step. */
   onReelProgress: (callback: (progress: ReelProgressEvent) => void) => void
   removeReelProgressListener: () => void
@@ -130,6 +132,14 @@ export interface ElectronAPI {
   loadProject: () => Promise<string | null>
   writeFile: (filePath: string, content: string) => Promise<ExportResult>
   readFile: (filePath: string) => Promise<FileResult>
+
+  // Recovery draft and native window lifecycle
+  readRecoveryDraft: () => Promise<string | null>
+  writeRecoveryDraft: (content: string) => Promise<void>
+  discardRecoveryDraft: () => Promise<void>
+  setProjectDirty: (dirty: boolean) => void
+  onProjectCloseRequested: (callback: (requestId: number) => void) => () => void
+  respondToProjectClose: (requestId: number, allowed: boolean) => void
 
   // Audience view
   openAudienceView: () => Promise<void>

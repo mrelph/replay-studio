@@ -24,6 +24,7 @@ interface VideoPlayerProps {
 export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerProps) {
   const cameraRef = useRef<HTMLDivElement>(null)
   const keys = useCameraStore(s => s.keys)
+  const framing = useCameraStore(s => s.preview)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [videoError, setVideoError] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -448,10 +449,10 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
   useEffect(() => {
     const video = videoRef.current
     const surface = cameraRef.current
-    if (!video || !surface || !keys.length) return
+    if (!video || !surface || (!keys.length && !framing)) return
     let request = 0
     const paint = (time: number) => {
-      const { x, y, zoom } = cameraAt(keys, time)
+      const { x, y, zoom } = framing ?? cameraAt(keys, time)
       surface.style.transform = `translate(${(0.5 - x * zoom) * 100}%, ${(0.5 - y * zoom) * 100}%) scale(${zoom})`
     }
     const tick: VideoFrameRequestCallback = (_, metadata) => {
@@ -467,7 +468,7 @@ export default function VideoPlayer({ src, onVideoRef, children }: VideoPlayerPr
       video.removeEventListener('seeked', repaint)
       surface.style.transform = ''
     }
-  }, [keys])
+  }, [keys, framing])
 
   return (
     <div ref={containerRef} className="flex flex-col h-full w-full overflow-hidden">

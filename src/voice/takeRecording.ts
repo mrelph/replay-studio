@@ -29,7 +29,7 @@ const END_MESSAGES: Record<Exclude<TakeEndReason, 'user' | 'microphone'>, string
   limit: 'Take saved: it stopped at the 10-minute limit',
 }
 
-export const useTakeRecording = create<{ take: { startedAt: number } | null }>(() => ({ take: null }))
+export const useTakeRecording = create<{ take: { startedAt: number } | null; finalizing: boolean }>(() => ({ take: null, finalizing: false }))
 
 type TakeRecorderFactory = (onEnded: () => void) => Promise<TakeRecorder>
 const defaultFactory: TakeRecorderFactory = (onEnded) => startTakeRecorder({ onEnded })
@@ -281,7 +281,7 @@ export async function endTake(reason: TakeEndReason = 'user'): Promise<void> {
   take.detach()
   const endedAt = take.recorder.now()
   if (take.open) take.stops.push({ ...take.open, leftAt: endedAt, leftByPlay: false })
-  useTakeRecording.setState({ take: null })
+  useTakeRecording.setState({ take: null, finalizing: true })
 
   const generation = voiceGeneration()
   await new Promise((resolve) => setTimeout(resolve, TAIL_MS))
@@ -333,6 +333,7 @@ export async function endTake(reason: TakeEndReason = 'user'): Promise<void> {
     else if (reason !== 'user') toast('info', END_MESSAGES[reason])
   } finally {
     phase = 'idle'
+    useTakeRecording.setState({ finalizing: false })
   }
 }
 
@@ -353,7 +354,7 @@ export function cancelTake(): void {
   phase = 'idle'
   const take = active
   active = null
-  useTakeRecording.setState({ take: null })
+  useTakeRecording.setState({ take: null, finalizing: false })
   if (take) {
     take.detach()
     take.recorder.cancel()

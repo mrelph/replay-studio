@@ -15,6 +15,8 @@ import {
   completeReelPartJob,
   assembleReelJob,
   cancelReelJob,
+  getReelPreviewPath,
+  releaseReelPreview,
   type ReelPartFormat,
 } from './reelExport'
 import { probeVideo, startClipEncodeJob, addOverlayToJob, runClipEncodeJob } from './clipExport'
@@ -181,6 +183,39 @@ describeIfFfmpeg('reel (end-to-end with real ffmpeg)', () => {
 
   afterAll(async () => {
     await fsp.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  it('retains only a playable preview file until its preview ID is released', async () => {
+    const bin = ffmpegPath as string
+    const preview = await startReelJob(null)
+    expect(preview.ok).toBe(true)
+    if (!preview.ok) return
+    const { reelId } = preview
+    try {
+      const format: ReelPartFormat = { sourcePath, width: 64, height: 36, fps: 30, quality: 'low', hasAudio: false }
+      expect(getReelPreviewPath(reelId)).toBeUndefined()
+      expect(reserveReelPart(reelId, format, 6, keptPath)).toMatchObject({ ok: false })
+      const part = reserveReelPart(reelId, format, 6, null)
+      expect(part.ok).toBe(true)
+      if (!part.ok) return
+      const generated = await run(bin, ['-f', 'lavfi', '-i', 'color=red:s=64x36:r=30:d=0.2', '-c:v', 'libx264', part.outputPath])
+      expect(generated.code).toBe(0)
+      expect(linkReelPartJob('preview-test', reelId, part.index)).toBe(true)
+      completeReelPartJob('preview-test', true)
+
+      expect(await assembleReelJob(reelId, { chapters: [{ title: 'Preview', startFrame: 0, frameCount: 6 }] }, bin)).toEqual({ success: true })
+      expect(fs.existsSync(part.outputPath)).toBe(false)
+      const previewPath = getReelPreviewPath(reelId)
+      expect(previewPath).toBeDefined()
+      if (!previewPath) return
+      expect((await run(bin, ['-i', previewPath, '-f', 'null', '-'])).code).toBe(0)
+
+      await releaseReelPreview(reelId)
+      expect(getReelPreviewPath(reelId)).toBeUndefined()
+      expect(fs.existsSync(path.dirname(previewPath))).toBe(false)
+    } finally {
+      await cancelReelJob(reelId)
+    }
   })
 
   it('joins cards and clips frame-exactly, with chapters and audio in sync at every cut', async () => {

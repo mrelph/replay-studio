@@ -1,3 +1,5 @@
+import { useProjectDraft } from './hooks/useProjectDraft'
+import { useReelStore } from './stores/reelStore'
 import CameraPanel from './components/CameraPanel'
 import { useCameraStore } from './stores/cameraStore'
 import { useState, useCallback, useEffect, useRef } from 'react'
@@ -31,7 +33,7 @@ import { cancelVoiceRecording } from './voice/voiceRecording'
 import { discardTake } from './voice/takeRecording'
 import { decodeTakes, stopVoice } from './voice/voicePlayback'
 import { clearTakeAudio } from './voice/takeAudio'
-import { serializeProject, exportProjectToJSON, importProjectFromJSON, deserializeFabricObject, hasProjectContent, serializeVoice, restoreVoiceClips } from './utils/projectSerializer'
+import { importProjectFromJSON, deserializeFabricObject, hasProjectContent, restoreVoiceClips } from './utils/projectSerializer'
 import type { ProjectData } from './utils/projectSerializer'
 import type { Annotation } from './stores/drawingStore'
 import { ToolRegistry as _ToolRegistry } from './plugins/ToolRegistry'
@@ -43,7 +45,7 @@ import { prepareRebuiltObject } from './utils/calloutGeometry'
 
 interface PendingProjectLoad {
   requestId: number
-  filePath: string
+  filePath: string | null
   project: ProjectData
   annotations: Annotation[]
   targetVideoSrc: string
@@ -98,13 +100,14 @@ function App() {
   const [dragOver, setDragOver] = useState(false)
 
   const { recentFiles, addRecentFile, removeRecentFile } = useAppStore()
-  const { reset: resetVideo, inPoint, outPoint, setInPoint, setOutPoint } = useVideoStore()
+  const { reset: resetVideo, setInPoint, setOutPoint } = useVideoStore()
   const { annotations, canvas, replaceAnnotations, isRestoring } = useDrawingStore()
   const { clips, setClips } = useClipStore()
   const hasCamera = useCameraStore(s => s.keys.length > 0)
   const speedRegionCount = useSpeedStore((state) => state.regions.length)
   const voiceClipCount = useVoiceStore((state) => state.clips.length)
-  const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(null)
+  const { save: handleSaveProject, onReelDirty, begin, suspend, confirmLeave, dialogs, status, label } = useProjectDraft()
+  const hasReels = useReelStore(state => state.reels.length > 0)
   const videoSrcRef = useRef<string | null>(null)
   const nextProjectRequestIdRef = useRef(0)
   const activeProjectRequestIdRef = useRef<number | null>(null)
@@ -116,27 +119,7 @@ function App() {
   // Stream composited frames to audience window when open
   useAudienceStream({ videoElement, fabricCanvas: canvas })
 
-  const loadVideo = useCallback(async (filePath: string, projectRequestId?: number): Promise<string | null> => {
-    // Opening media outside project loading supersedes any staged project.
-    if (projectRequestId === undefined) {
-      activeProjectRequestIdRef.current = null
-      setPendingProjectLoad(null)
-      // A freshly opened video (not a project load) starts with no clips;
-      // a project load restores its own clips once it is hydrated below.
-      useClipStore.getState().setClips([])
-      useCameraStore.getState().replaceAll([])
-      useSpeedStore.getState().replaceAll([])
-      stopVoice()
-      cancelVoiceRecording()
-      discardTake()
-      useVoiceStore.getState().replaceAll([])
-      clearVoiceAudio()
-      clearTakeAudio()
-      useDrawingStore.getState().clearHistory()
-    } else if (activeProjectRequestIdRef.current !== projectRequestId) {
-      return null
-    }
-
+  const loadVideo = useCallback(async (filePath: string, projectRequestId?: number, recovering = false): Promise<string | null> => {
     if (window.electronAPI) {
       const registerResult = await window.electronAPI.registerVideo(filePath)
       // A project load may have been superseded while we awaited registration.
@@ -149,6 +132,29 @@ function App() {
       }
     }
 
+    if (!recovering && !(await confirmLeave())) return null
+    if (projectRequestId !== undefined && activeProjectRequestIdRef.current !== projectRequestId) return null
+    suspend()
+    // Opening media outside project loading supersedes any staged project.
+    if (projectRequestId === undefined) {
+      activeProjectRequestIdRef.current = null
+      setPendingProjectLoad(null)
+      // A freshly opened video (not a project load) starts with no clips;
+      // a project load restores its own clips once it is hydrated below.
+      useDrawingStore.getState().replaceAnnotations([])
+      useReelStore.getState().load([])
+      useClipStore.getState().setClips([])
+      useCameraStore.getState().replaceAll([])
+      useSpeedStore.getState().replaceAll([])
+      stopVoice()
+      cancelVoiceRecording()
+      discardTake()
+      useVoiceStore.getState().replaceAll([])
+      clearVoiceAudio()
+      clearTakeAudio()
+      useDrawingStore.getState().clearHistory()
+    }
+
     // Use custom protocol to serve local video files
     const videoUrl = videoUrlForPath(filePath)
     videoSrcRef.current = videoUrl
@@ -156,6 +162,10 @@ function App() {
     setVideoLoadId((id) => id + 1)
     addRecentFile(filePath)
     resetVideo()
+    setReelDialogTags(null)
+    setShowExport(false)
+    setShowExportClips(false)
+    if (projectRequestId === undefined) begin(filePath, null)
     // Frame stepping, nudges and timecode use the source's real frame rate.
     if (window.electronAPI) {
       void window.electronAPI.probeVideo(filePath).then((probe) => {
@@ -165,7 +175,7 @@ function App() {
       }).catch(() => { /* keep DEFAULT_FPS */ })
     }
     return videoUrl
-  }, [addRecentFile, resetVideo])
+  }, [addRecentFile, resetVideo, confirmLeave, suspend, begin])
 
   const handleOpenFile = useCallback(async () => {
     if (window.electronAPI) {
@@ -205,40 +215,8 @@ function App() {
     return () => videoElement.removeEventListener('loadedmetadata', markReady)
   }, [videoElement, videoSrc, videoKey])
 
-  // Save project
-  const handleSaveProject = useCallback(async () => {
-    if (!window.electronAPI) return
-    finishCalloutEdit()
-
-    try {
-      const defaultName = currentProjectPath || 'project.rsproj'
-      const filePath = await window.electronAPI.saveProject(defaultName)
-      if (!filePath) return
-
-      // Get the actual video path from the URL
-      let actualVideoPath: string | undefined
-      if (videoSrc) {
-        actualVideoPath = await window.electronAPI.resolveVideoPath(videoSrc)
-      }
-
-      const voice = await serializeVoice(useVoiceStore.getState().clips)
-      const project = serializeProject(useDrawingStore.getState().annotations, actualVideoPath, inPoint, outPoint, undefined, clips, useSpeedStore.getState().regions, voice.voiceClips, voice.voiceRecordings, useCameraStore.getState().keys)
-      const json = exportProjectToJSON(project)
-
-      const result = await window.electronAPI.writeFile(filePath, json)
-      if (result.success) {
-        setCurrentProjectPath(filePath)
-        toast('success', 'Project saved')
-      } else {
-        toast('error', `Failed to save project: ${result.error}`)
-      }
-    } catch {
-      toast('error', 'Error saving project')
-    }
-  }, [videoSrc, inPoint, outPoint, currentProjectPath, clips])
-
-  // Load project
-  const handleLoadProject = useCallback(async () => {
+  // Load a saved project or a local draft through the same hydration path.
+  const handleLoadProject = useCallback(async (draftJSON?: string) => {
     if (!window.electronAPI) return
 
     const requestId = ++nextProjectRequestIdRef.current
@@ -247,18 +225,17 @@ function App() {
     setPendingProjectLoad(null)
 
     try {
-      const filePath = await window.electronAPI.loadProject()
+      const filePath = draftJSON === undefined ? await window.electronAPI.loadProject() : null
       if (activeProjectRequestIdRef.current !== requestId) return
-      if (!filePath) {
+      if (!filePath && draftJSON === undefined) {
         activeProjectRequestIdRef.current = null
         return
       }
-
-      const result = await window.electronAPI.readFile(filePath)
+      const result = filePath ? await window.electronAPI.readFile(filePath) : { success: true, content: draftJSON, error: '' }
       if (activeProjectRequestIdRef.current !== requestId) return
       if (!result.success || !result.content) {
         activeProjectRequestIdRef.current = null
-        toast('error', `Failed to read project file: ${result.error}`)
+        toast('error', 'Could not read the project')
         return
       }
 
@@ -295,19 +272,22 @@ function App() {
           name: serializedAnn.name,
         })
       }
+      if (!project.videoPath && videoSrcRef.current && !(await confirmLeave())) return
+      if (activeProjectRequestIdRef.current !== requestId) return
       // Projects without a media path continue to use the current video, which
       // preserves compatibility with existing project files.
       const targetVideoSrc = project.videoPath
-        ? await loadVideo(project.videoPath, requestId)
+        ? await loadVideo(project.videoPath, requestId, draftJSON !== undefined)
         : videoSrcRef.current
 
       if (activeProjectRequestIdRef.current !== requestId) return
       if (!targetVideoSrc) {
         activeProjectRequestIdRef.current = null
-        toast('error', 'This project does not reference a video')
+        if (!project.videoPath) toast('error', 'This project does not reference a video')
         return
       }
 
+      suspend()
       if (skippedCount > 0) {
         toast('error', `${skippedCount} ${skippedCount === 1 ? 'drawing' : 'drawings'} could not be loaded`)
       }
@@ -327,7 +307,7 @@ function App() {
         toast('error', 'Error loading project')
       }
     }
-  }, [loadVideo])
+  }, [loadVideo, confirmLeave, suspend])
 
   // Consume a staged project exactly once. Source checks and the live-canvas
   // identity check prevent a late metadata event from hydrating an old video.
@@ -360,7 +340,8 @@ function App() {
       voice.audio.forEach((blob, id) => setVoiceAudio(id, blob))
       useVoiceStore.getState().replaceAll(voice.clips)
       decodeTakes(voice.clips)
-      setCurrentProjectPath(filePath)
+      useReelStore.getState().load(project.reels ?? [])
+      begin(project.videoPath || decodeURIComponent(targetVideoSrc.slice(targetVideoSrc.lastIndexOf('/') + 1)), filePath, !filePath)
       activeProjectRequestIdRef.current = null
       setPendingProjectLoad((pending) => pending?.requestId === requestId ? null : pending)
       toast('success', 'Project loaded')
@@ -371,6 +352,7 @@ function App() {
       toast('error', 'Error loading project')
     }
   }, [
+    begin,
     pendingProjectLoad,
     videoSrc,
     videoElement,
@@ -412,6 +394,7 @@ function App() {
         if (filePath) {
           void loadVideo(filePath)
         } else {
+          if (window.electronAPI) return
           // Fallback: create object URL
           const url = URL.createObjectURL(file)
           activeProjectRequestIdRef.current = null
@@ -549,19 +532,22 @@ function App() {
           </nav>
         )}
         <div className="flex items-center gap-1.5 shrink-0">
+          {label && <span className={`hidden xl:block text-xs ${status === 'failed' ? 'text-error' : 'text-text-tertiary'}`}>{label}</span>}
           {/* Project save/load */}
           <IconButton
-            onClick={handleLoadProject}
+            onClick={() => void handleLoadProject()}
             title="Load Project (Ctrl+Shift+O)"
           >
             <FolderOpen className="w-4 h-4" />
           </IconButton>
-          {(hasCamera || hasProjectContent({ annotations: annotations.length, speedRegions: speedRegionCount, clips: clips.length, voiceClips: voiceClipCount })) && (
+          {(hasCamera || hasReels || status !== 'clean' || hasProjectContent({ annotations: annotations.length, speedRegions: speedRegionCount, clips: clips.length, voiceClips: voiceClipCount })) && (
             <IconButton
               onClick={handleSaveProject}
-              title="Save Project (Ctrl+S)"
+              title={label ? 'Save Project (Ctrl+S) · ' + label : 'Save Project (Ctrl+S)'}
+              className="relative"
             >
               <Save className="w-4 h-4" />
+              {label && <span aria-label={label} role="status" className={`absolute top-1 right-1 h-2 w-2 rounded-full ${status === 'failed' ? 'bg-error' : 'bg-warning'}`} />}
             </IconButton>
           )}
           <div className="w-px h-5 bg-border-subtle mx-0.5" />
@@ -673,9 +659,7 @@ function App() {
                           key={file.path}
                           className="flex items-center gap-2 px-3 py-2 bg-surface-elevated hover:bg-surface-sunken border border-border-subtle rounded-lg cursor-pointer group transition-colors"
                           onClick={() => {
-                            void loadVideo(file.path).then((result) => {
-                              if (!result) removeRecentFile(file.path)
-                            })
+                            void loadVideo(file.path)
                           }}
                         >
                           <Film className="w-4 h-4 text-text-disabled flex-shrink-0" />
@@ -723,9 +707,10 @@ function App() {
         <ExportClipsDialog onClose={() => setShowExportClips(false)} videoSrc={videoSrc} />
       )}
       {reelDialogTags && videoSrc && (
-        <ReelDialog onClose={() => setReelDialogTags(null)} videoSrc={videoSrc} initialTags={reelDialogTags} />
+        <ReelDialog onDirtyChange={onReelDirty} onClose={() => setReelDialogTags(null)} videoSrc={videoSrc} initialTags={reelDialogTags} />
       )}
 
+      {dialogs(handleLoadProject)}
       <ToastContainer />
       <UpdateBanner />
     </div>

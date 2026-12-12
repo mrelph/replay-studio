@@ -1,8 +1,10 @@
 // Drives a highlight reel export (docs/REEL_PLAN.md): encodes every part of a
 // `ReelPlan` through the clip job API with `reel` set, then asks the main
 // process to join them with chapters.
+import { useCameraStore } from '@/stores/cameraStore'
 import type { Annotation } from '@/stores/drawingStore'
 import type { ClipExportQuality, ClipExportResult, VideoProbe } from '@/types/clip'
+import type { CameraKey } from '@/utils/camera'
 import { renderClip as defaultRenderClip, type RenderClipOptions } from './clipRenderer'
 import { estimateEncodeBytes, type ReelPart, type ReelPlan } from './reelPlan'
 import type { SpeedRegionLike } from './speedMap'
@@ -27,7 +29,7 @@ export interface ReelProgress {
 
 export type ReelClipOutcome = 'exported' | 'failed' | 'cancelled'
 
-export interface RenderReelOptions {
+interface RenderReelInput {
   plan: ReelPlan
   probe: VideoProbe
   /** Live annotations; drawings are always burned in. */
@@ -37,25 +39,29 @@ export interface RenderReelOptions {
   /** Voice clips; the plan must be built with their frozen holds (withVoiceFreezes). */
   voiceClips?: VoiceClip[]
   voiceDuck?: VoiceDuck
+  camera?: CameraKey[]
   quality: ClipExportQuality
   sourcePath: string
-  /** The reel MP4, inside an authorized export folder. */
-  outputPath: string
-  /**
-   * Also keep each clip as its own burned-in export, at these paths (by clip
-   * id). The reel then reuses those files instead of encoding them twice.
-   * Null: clip parts are temporary.
-   */
-  keptClipPaths: Record<string, string> | null
   onProgress: (progress: ReelProgress) => void
   /** Called when the temp volume looks too small for the parts (a rough estimate); the reel still runs. */
   onLowSpace?: (freeBytes: number, neededBytes: number) => void
   signal: AbortSignal
 }
 
+export type RenderReelOptions = RenderReelInput & (
+  | { preview?: false; outputPath: string; keptClipPaths: Record<string, string> | null }
+  | { preview: true }
+)
+
+export interface RenderedReelPreview {
+  reelId: string
+  url: string
+}
+
 export interface RenderReelResult extends ClipExportResult {
   /** For each kept clip (by id): whether its individual export finished. */
   keptClips: Record<string, ReelClipOutcome>
+  preview?: RenderedReelPreview
 }
 
 /** Injectable for tests. */
@@ -101,6 +107,10 @@ async function renderCardPart(
   })
   if (!started.ok) return { success: false, error: started.error }
   const { jobId } = started
+  if (signal.aborted) {
+    await api.clipEncodeCancel(jobId)
+    return { success: false, error: 'Cancelled' }
+  }
 
   const onAbort = () => {
     void api.clipEncodeCancel(jobId)
@@ -127,7 +137,9 @@ async function renderCardPart(
 }
 
 export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps = defaultDeps): Promise<RenderReelResult> {
-  const { plan, probe, annotations, speedRegions, voiceClips, voiceDuck, quality, sourcePath, outputPath, keptClipPaths, onProgress, onLowSpace, signal } = opts
+  const { plan, probe, annotations, speedRegions, voiceClips, voiceDuck, quality, sourcePath, onProgress, onLowSpace, signal } = opts
+  const keptClipPaths = opts.preview ? null : opts.keptClipPaths
+  const camera = opts.camera ?? useCameraStore.getState().keys
   const api = window.electronAPI
   const keptClips: Record<string, ReelClipOutcome> = {}
   const markRemainingKept = (outcome: ReelClipOutcome) => {
@@ -146,20 +158,13 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
   )
   if (signal.aborted) return { success: false, error: 'Cancelled', keptClips }
 
-  const started = await api.reelStart({ outputPath })
+  const started = await api.reelStart(opts.preview ? { preview: true } : { outputPath: opts.outputPath })
   if (!started.ok) return { success: false, error: started.error, keptClips }
   const { reelId } = started
 
-  // Temp space: every part not kept in the export folder lives in temp until the join.
-  const tempFrames = plan.parts
-    .filter((part) => !(part.kind === 'clip' && keptClipPaths?.[part.clip.id]))
-    .reduce((sum, part) => sum + part.frameCount, 0)
-  const neededBytes = 2 * estimateEncodeBytes(tempFrames / probe.fps, probe.width, probe.height, probe.fps, quality)
-  if (started.freeBytes !== null && started.freeBytes < neededBytes) onLowSpace?.(started.freeBytes, neededBytes)
-
-  const onAbort = () => {
-    void api.reelCancel(reelId)
-  }
+  let cancellation: Promise<void> | undefined
+  const cancel = () => (cancellation ??= api.reelCancel(reelId))
+  const onAbort = () => void cancel()
   signal.addEventListener('abort', onAbort)
 
   const encodeShare = 1 - JOIN_SHARE
@@ -169,6 +174,13 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
   }
 
   try {
+    // Parts without an individual export destination live in temp until the join.
+    const tempFrames = plan.parts
+      .filter((part) => !(part.kind === 'clip' && keptClipPaths?.[part.clip.id]))
+      .reduce((sum, part) => sum + part.frameCount, 0)
+    const neededBytes = 2 * estimateEncodeBytes(tempFrames / probe.fps, probe.width, probe.height, probe.fps, quality)
+    if (started.freeBytes !== null && started.freeBytes < neededBytes) onLowSpace?.(started.freeBytes, neededBytes)
+
     for (const part of plan.parts) {
       if (signal.aborted) throw new Error('Cancelled')
       const partProgress = (percent: number) =>
@@ -185,6 +197,7 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
           probe,
           annotations,
           speedRegions,
+          camera,
           ...(voiceClips ? { voiceClips } : {}),
           ...(voiceDuck ? { voiceDuck } : {}),
           ...(forceAudio ? { forceAudio: true } : {}),
@@ -212,16 +225,22 @@ export async function renderReel(opts: RenderReelOptions, deps: ReelRenderDeps =
       if (evt.reelId === reelId) report('join', 0, encodeShare + (evt.percent / 100) * JOIN_SHARE)
     })
     const joined = await api.reelAssemble(reelId, { chapters: plan.chapters })
+    if (opts.preview && signal.aborted) throw new Error('Cancelled')
     if (!joined.success) {
       if (joined.error === 'Cancelled' || signal.aborted) throw new Error('Cancelled')
       throw new Error(`Joining the reel: ${joined.error || 'failed'}`)
     }
+    if (opts.preview && !joined.previewUrl) throw new Error('The preview video is unavailable')
     report('join', 0, 1)
-    return { success: true, keptClips }
+    return {
+      success: true,
+      keptClips,
+      ...(opts.preview && joined.previewUrl ? { preview: { reelId, url: joined.previewUrl } } : {}),
+    }
   } catch (err) {
     const error = err instanceof Error ? err.message : 'Reel export failed'
     markRemainingKept('cancelled')
-    await api.reelCancel(reelId)
+    await cancel()
     return { success: false, error, keptClips }
   } finally {
     signal.removeEventListener('abort', onAbort)

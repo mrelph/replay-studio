@@ -22,6 +22,8 @@ import {
   assembleReelJob,
   cancelReelJob,
   cancelAllReelJobs,
+  getReelPreviewPath,
+  releaseReelPreview,
 } from './reelExport'
 import type {
   ClipEncodeStartOptions,
@@ -30,10 +32,12 @@ import type {
   ClipEncodeRunOptions,
   ClipExportResult,
   ReelAssembleOptions,
+  ReelAssembleResult,
   ReelStartOptions,
   ReelStartResult,
 } from '../src/types/clip'
 import { UpdaterController, currentUpdateEnv, type AutoUpdaterLike } from './updater'
+import { RecoveryDraft } from './recoveryDraft'
 import { validateVoiceMix } from './voiceMix'
 import {
   loadExportFolder,
@@ -74,6 +78,7 @@ const LOCAL_VIDEO_PREFIX = 'local-video://'
 // Standard schemes lowercase the host, so the path lives in the URL path
 // under a fixed host: `local-video://video/<encodeURIComponent(absPath)>`.
 const LOCAL_VIDEO_URL_BASE = `${LOCAL_VIDEO_PREFIX}video/`
+const REEL_PREVIEW_URL_BASE = `${LOCAL_VIDEO_PREFIX}reel-preview/`
 
 const VIDEO_MIME_TYPES: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -236,12 +241,19 @@ function textResponse(status: number, message: string, extraHeaders: Record<stri
  * `net.fetch(file://)` range behaviour.
  */
 async function handleLocalVideoRequest(request: GlobalRequest): Promise<GlobalResponse> {
-  const requestedPath = pathFromLocalVideoUrl(request.url)
+  const previewId = request.url.startsWith(REEL_PREVIEW_URL_BASE)
+    ? request.url.slice(REEL_PREVIEW_URL_BASE.length)
+    : null
+  const requestedPath = previewId === null ? pathFromLocalVideoUrl(request.url) : getReelPreviewPath(previewId)
+  if (previewId !== null && !requestedPath) return textResponse(404, 'Preview not found')
   if (!requestedPath) return textResponse(400, 'Bad local-video request')
 
   const real = await canonicalize(requestedPath)
   if (!real) return textResponse(404, 'Not found')
-  if (!registeredVideoPaths.has(real)) return textResponse(403, 'Forbidden')
+  const allowed = previewId === null
+    ? registeredVideoPaths.has(real)
+    : getReelPreviewPath(previewId) === requestedPath
+  if (!allowed) return textResponse(403, 'Forbidden')
 
   let size: number
   try {
@@ -319,6 +331,40 @@ function hardenWebContents(contents: WebContents) {
 
 let mainWindow: BrowserWindow | null = null
 let audienceWindow: BrowserWindow | null = null
+const recoveryDraft = new RecoveryDraft(app.getPath('userData'))
+
+let projectDirty = false
+let nextProjectCloseId = 0
+let pendingProjectClose: { id: number; resume: () => void } | null = null
+
+/** Returns true when the requested action must wait for the editor's decision. */
+function deferDirtyProjectAction(resume: () => void): boolean {
+  const window = liveMainWindow()
+  if (!window || window.webContents.isCrashed()) return false
+  // A save can mark the project clean before the editor responds to this request.
+  if (pendingProjectClose) return true
+  if (!projectDirty) return false
+
+  const id = ++nextProjectCloseId
+  pendingProjectClose = { id, resume }
+  window.webContents.send('project:closeRequested', id)
+  return true
+}
+
+function resetProjectClose() {
+  projectDirty = false
+  pendingProjectClose = null
+}
+
+function reloadMainWindow(ignoreCache: boolean) {
+  const window = liveMainWindow()
+  if (!window) return
+  const reload = () => {
+    if (ignoreCache) window.webContents.reloadIgnoringCache()
+    else window.webContents.reload()
+  }
+  if (!deferDirtyProjectAction(reload)) reload()
+}
 
 // Auto-update (see electron/updater.ts). The autoUpdater singleton from
 // electron-updater satisfies AutoUpdaterLike structurally; the cast avoids
@@ -412,6 +458,13 @@ function createWindow() {
 
   hardenWebContents(mainWindow.webContents)
 
+  const window = mainWindow
+  window.on('close', (event) => {
+    if (deferDirtyProjectAction(() => window.close())) event.preventDefault()
+  })
+  window.webContents.on('did-navigate', resetProjectClose)
+  window.webContents.on('render-process-gone', resetProjectClose)
+
   // Build the menu
   const template: Electron.MenuItemConstructorOptions[] = [
     {
@@ -488,8 +541,8 @@ function createWindow() {
     {
       label: 'View',
       submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
+        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => reloadMainWindow(false) },
+        { label: 'Force Reload', accelerator: 'CmdOrCtrl+Shift+R', click: () => reloadMainWindow(true) },
         { role: 'toggleDevTools' },
         { type: 'separator' },
         { role: 'resetZoom' },
@@ -547,6 +600,7 @@ function createWindow() {
   })
 
   mainWindow.on('closed', () => {
+    resetProjectClose()
     if (audienceWindow && !audienceWindow.isDestroyed()) {
       audienceWindow.close()
     }
@@ -619,6 +673,42 @@ ipcMain.handle('dialog:loadProject', async () => {
     return result.filePaths[0]
   }
   return null
+})
+
+function isFromProjectEditor(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  return isFromMainWindow(event.sender) && event.senderFrame === event.sender.mainFrame
+}
+
+ipcMain.handle('project:readRecoveryDraft', (event) => {
+  if (!isFromProjectEditor(event)) throw new Error('Only the editor can read its recovery draft')
+  return recoveryDraft.read()
+})
+
+ipcMain.handle('project:writeRecoveryDraft', (event, content: unknown) => {
+  if (!isFromProjectEditor(event)) throw new Error('Only the editor can write its recovery draft')
+  if (typeof content !== 'string') throw new Error('Recovery draft content must be a string')
+  return recoveryDraft.write(content)
+})
+
+ipcMain.handle('project:discardRecoveryDraft', (event) => {
+  if (!isFromProjectEditor(event)) throw new Error('Only the editor can discard its recovery draft')
+  return recoveryDraft.discard()
+})
+
+ipcMain.on('project:setDirty', (event, dirty: unknown) => {
+  if (isFromProjectEditor(event) && typeof dirty === 'boolean') projectDirty = dirty
+})
+
+ipcMain.on('project:closeResponse', (event, requestId: unknown, allowed: unknown) => {
+  if (!isFromProjectEditor(event) || typeof allowed !== 'boolean') return
+  const request = pendingProjectClose
+  if (!request || request.id !== requestId) return
+
+  pendingProjectClose = null
+  if (allowed) {
+    projectDirty = false
+    request.resume()
+  }
 })
 
 // File read/write for projects. Both are capability-gated: the renderer can
@@ -922,7 +1012,10 @@ ipcMain.handle('clip:encodeStart', async (event, options: ClipEncodeStartOptions
   }
 
   const started = await startClipEncodeJob({ ...options, sourcePath: source, outputPath: output as string }, probe.hasAudio, probe.fps)
-  if (started.ok && reel) linkReelPartJob(started.jobId, reel.reelId, reelPartIndex)
+  if (started.ok && reel && !linkReelPartJob(started.jobId, reel.reelId, reelPartIndex)) {
+    await cancelClipEncodeJob(started.jobId)
+    return { ok: false, error: 'Cancelled' }
+  }
   return started
 })
 
@@ -965,6 +1058,15 @@ ipcMain.handle('clip:encodeCancel', async (event, jobId: string) => {
 ipcMain.handle('reel:start', async (event, options: ReelStartOptions): Promise<ReelStartResult> => {
   if (!isFromMainWindow(event.sender)) return { ok: false, error: 'Reel denied: caller is not the main window' }
   if (!options || typeof options !== 'object') return { ok: false, error: 'Invalid options' }
+  if ('preview' in options) {
+    if (options.preview !== true || 'outputPath' in options) return { ok: false, error: 'Invalid preview options' }
+    const started = await startReelJob(null)
+    if (started.ok && !isFromMainWindow(event.sender)) {
+      await cancelReelJob(started.reelId)
+      return { ok: false, error: 'Cancelled' }
+    }
+    return started
+  }
   const output = await canonicalizeTarget(options.outputPath)
   if (!output || path.extname(output).toLowerCase() !== '.mp4' || registeredVideoPaths.has(output)) {
     return { ok: false, error: 'Reel denied: invalid destination' }
@@ -976,12 +1078,15 @@ ipcMain.handle('reel:start', async (event, options: ReelStartOptions): Promise<R
   return startReelJob(output)
 })
 
-ipcMain.handle('reel:assemble', async (event, reelId: string, payload: ReelAssembleOptions): Promise<ClipExportResult> => {
+ipcMain.handle('reel:assemble', async (event, reelId: string, payload: ReelAssembleOptions): Promise<ReelAssembleResult> => {
   if (!isFromMainWindow(event.sender)) return { success: false, error: 'Reel denied: caller is not the main window' }
   if (typeof reelId !== 'string' || !payload || typeof payload !== 'object') return { success: false, error: 'Invalid arguments' }
-  return assembleReelJob(reelId, payload, getFfmpegBinaryPath(), (percent) => {
+  const result = await assembleReelJob(reelId, payload, getFfmpegBinaryPath(), (percent) => {
     mainWindow?.webContents.send('reel:progress', { reelId, percent })
   })
+  return result.success && getReelPreviewPath(reelId)
+    ? { ...result, previewUrl: `${REEL_PREVIEW_URL_BASE}${reelId}` }
+    : result
 })
 
 // Reveals an exported file in the system file manager. Only files inside a
@@ -1000,6 +1105,11 @@ ipcMain.handle('reel:cancel', async (event, reelId: string) => {
   await cancelReelJob(reelId)
 })
 
+ipcMain.handle('reel:releasePreview', async (event, reelId: string) => {
+  if (!isFromMainWindow(event.sender) || typeof reelId !== 'string') return
+  await releaseReelPreview(reelId)
+})
+
 // Auto-update IPC (see electron/updater.ts). Both channels are also reachable
 // from the "Check for Updates…" menu item, which calls the same controller
 // methods directly rather than round-tripping through IPC.
@@ -1007,8 +1117,10 @@ ipcMain.handle('update:check', async () => {
   return updaterController.checkForUpdatesNow()
 })
 
-ipcMain.handle('update:install', () => {
-  updaterController.installNow()
+ipcMain.handle('update:install', (event) => {
+  if (!isFromProjectEditor(event)) return
+  const install = () => updaterController.installNow()
+  if (!deferDirtyProjectAction(install)) install()
 })
 
 /** "Check for Updates…" menu handler: same check as the IPC channel, surfaced via a native dialog instead of the renderer. */
@@ -1074,7 +1186,11 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (deferDirtyProjectAction(() => app.quit())) {
+    event.preventDefault()
+    return
+  }
   void cancelAllClipEncodeJobs()
   void cancelAllReelJobs()
   updaterController.stop()

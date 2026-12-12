@@ -22,7 +22,7 @@ const RECORDER_TIMEOUT_MS = 10_000
 const NO_RESPONSE = 'Microphone did not respond. Try again.'
 const MAC_MICROPHONE_OFF = 'Microphone access is off. Allow Replay Studio in System Settings > Privacy & Security > Microphone.'
 
-export const useVoiceRecording = create<{ recording: RecordingState | null }>(() => ({ recording: null }))
+export const useVoiceRecording = create<{ recording: RecordingState | null; pending: number }>(() => ({ recording: null, pending: 0 }))
 
 type RecorderFactory = (onEnded: () => void) => Promise<VoiceRecorder>
 let recorderFactory: RecorderFactory = (onEnded) => startVoiceRecorder({ onEnded })
@@ -242,10 +242,12 @@ export async function endVoiceRecording(source?: VoiceRecordingSource, lost = fa
   const elapsed = (Date.now() - recording.startedAt) / 1000
   active = null
   teardown()
-  useVoiceRecording.setState({ recording: null })
+  useVoiceRecording.setState(state => ({ recording: null, pending: state.pending + 1 }))
 
   const generation = voiceGeneration()
-  const result = await recorder.stop()
+  const result = await recorder.stop().finally(() => {
+    useVoiceRecording.setState(state => ({ pending: state.pending - 1 }))
+  })
   // A new video or project was loaded while the audio was being collected.
   if (generation !== voiceGeneration()) return
   if (!result) {

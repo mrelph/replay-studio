@@ -23,6 +23,16 @@ const strokeOriginals = new WeakMap<fabric.Object, StrokeOriginals>()
 const headOriginals = new WeakMap<fabric.Object, HeadOriginals>()
 const fillOriginals = new WeakMap<fabric.Object, number | undefined>()
 
+// Read the intended graphics during autosave without interrupting live playback.
+export function unrevealedGeometry(object: fabric.Object) {
+  const head = headOriginals.get(object)
+  return {
+    scaleX: head?.scaleX ?? object.scaleX,
+    scaleY: head?.scaleY ?? object.scaleY,
+    opacity: fillOriginals.has(object) ? fillOriginals.get(object) : object.opacity,
+  }
+}
+
 type PathSegmentsInfo = (path: unknown) => Array<{ length: number }>
 
 export function revealKind(toolType: string): RevealKind {

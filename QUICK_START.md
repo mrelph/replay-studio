@@ -8,7 +8,20 @@ Get up and running with Replay Studio in minutes! This guide covers the essentia
 2. In **Camera**, choose **Set wide** before the play. Advance to the decision, drag on the small preview and choose **Set shot**. Set another wide shot later to pull back. The final framing holds until another shot.
 3. Pause at the decision. Choose a graphics preset in Drawing settings, mark the player with **Player Number** and drag a **Passing Lane** to the intended receiver. Badge numbers are entered manually.
 4. Open **Sequence** on that frame. Move the number before the pass, enter a pause and press Enter. Use **Add Hold** or **Fit Hold** if offered, then **Preview sequence**.
-5. Star the clip, filter by player in **Clips** and check the selection before **Export reel**. Save the project to keep the camera and sequence editable.
+5. Star the clip, filter by player in **Clips** and check the selection before **Reel builder**. Save the project to keep the camera and sequence editable.
+
+## Save and recover your work
+
+The amber dot on Save means the project has unsaved changes. Replay Studio writes a separate local recovery draft shortly after you edit. Use **Save Project** to choose a permanent project file. Keep the original video available.
+
+After an interruption, choose **Recover project** to reopen the last completed draft, or **Save a copy** if the video is offline. **Discard draft** removes the recovery copy. Closing or switching videos with unsaved edits offers Save, Discard and Cancel. Finish recordings and save reel edits in the builder before leaving.
+
+## Build and reuse player reels
+
+1. Filter the Clips panel by player and click **Reel builder**. Drag thumbnails into order or use the arrow buttons. Removing a clip from the sequence keeps it in the library.
+2. Name the reel, choose title cards and their duration, then click **Save reel**. Choose **New reel** under Project reels to make another selection. Save the project to keep all named reels together.
+3. Click **Prepare preview**. Replay Studio renders the sequence locally, including the camera, drawings, holds and narration. Once ready, use the player or click a clip to jump to its chapter. Refresh the preview after changing the sequence.
+4. Select **Export MP4** to write the reel to the displayed folder. The temporary preview is separate from the exported file.
 
 ## Installation
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Camera, Trash2, X } from 'lucide-react'
 import { useCameraStore } from '@/stores/cameraStore'
 import { useVideoStore } from '@/stores/videoStore'
@@ -7,16 +7,15 @@ import { formatTimecode, frameIndexAt, frameStart, timeForFrame } from '@/utils/
 import { Button, IconButton, Select } from './ui'
 
 export default function CameraPanel({ close }: { close: () => void }) {
-  const { keys, edit } = useCameraStore()
+  const { keys, edit, preview: draft, setPreview: setDraft } = useCameraStore()
   const { videoElement: video, duration, currentTime, fps, seek, play, shuttleStop } = useVideoStore()
   const frame = frameIndexAt(currentTime, fps)
   const time = frameStart(frame, fps)
   const current = keys.find(k => k.time >= 0 && frameIndexAt(k.time, fps) === frame)
-  const [draft, setDraft] = useState<CameraKey | null>(null)
   const pose = draft ?? current ?? cameraAt(keys, time)
   const ref = useRef<HTMLCanvasElement>(null)
 
-  useEffect(() => { setDraft(null) }, [frame, keys])
+  useEffect(() => () => setDraft(null), [frame, keys, setDraft])
   useEffect(() => {
     if (!video || !ref.current) return
     const canvas = ref.current
@@ -47,7 +46,7 @@ export default function CameraPanel({ close }: { close: () => void }) {
         <h2 className="flex items-center gap-2 font-semibold text-sm text-text-primary"><Camera size={16} /> Camera</h2>
         <IconButton size="sm" onClick={close} aria-label="Close camera"><X size={16} /></IconButton>
       </div>
-      <p>Set a wide shot, advance the video, then drag on the picture below to frame the next shot.</p>
+      <p>Drag on the picture below to preview the crop on the video. Set a wide shot before and after to zoom in and back out.</p>
       <div className="relative overflow-hidden cursor-crosshair touch-none rounded-md bg-black"
         onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); aim(e) }}
         onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) aim(e) }}>
@@ -71,7 +70,10 @@ export default function CameraPanel({ close }: { close: () => void }) {
         <Button size="sm" variant="secondary" disabled={full || !duration} onClick={() => save(wide)}>Set wide</Button>
       </div>
       {full && <p>Remove a shot before adding another.</p>}
-      {draft && <p className="text-warning">Save this framing before changing frames.</p>}
+      {draft && <div className="flex items-center gap-2">
+        <span className="text-warning">Preview only. Set this shot before moving on.</span>
+        <Button size="sm" variant="secondary" onClick={() => setDraft(null)}>Reset</Button>
+      </div>}
       <div className="flex items-center justify-between border-t border-border-subtle pt-2">
         <strong>Shots · {keys.length}</strong>
         <Button variant="secondary" size="sm" disabled={!keys.length} onClick={() => {

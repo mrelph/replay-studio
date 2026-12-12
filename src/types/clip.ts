@@ -181,10 +181,9 @@ export interface ClipExportResult {
 // started with `reel`, joined in start order by `reelAssemble`.
 // ---------------------------------------------------------------------------
 
-export interface ReelStartOptions {
-  /** Absolute path of the reel MP4; must be inside an authorized export folder. */
-  outputPath: string
-}
+export type ReelStartOptions =
+  | { /** Absolute path of the reel MP4 in an authorized export folder. */ outputPath: string }
+  | { /** Playable temporary MP4 managed by the main process. */ preview: true }
 
 export type ReelStartResult =
   | { ok: true; reelId: string; /** Free bytes on the temp volume, or null if unknown. */ freeBytes: number | null }
@@ -199,6 +198,10 @@ export interface ReelChapter {
 
 export interface ReelAssembleOptions {
   chapters: ReelChapter[]
+}
+
+export interface ReelAssembleResult extends ClipExportResult {
+  previewUrl?: string
 }
 
 export interface ReelProgressEvent {

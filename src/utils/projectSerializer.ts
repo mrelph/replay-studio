@@ -1,8 +1,9 @@
+import { parseNamedReels, type NamedReel } from '@/stores/reelStore'
 import { readCamera, type CameraKey } from './camera'
 import type { Annotation } from '@/stores/drawingStore'
 import type { Clip } from '@/types/clip'
 import { CLIP_COLORS } from '@/stores/clipStore'
-import { stripReveal } from '@/export/reveal'
+import { unrevealedGeometry } from '@/export/reveal'
 import { normalizeTags, clampNotes } from './clipTags'
 import type { SpeedRegion } from './speedRegions'
 import type { VoiceClip } from '@/types/voice'
@@ -88,6 +89,7 @@ export interface ProjectData {
   /** Added in project version 1.3; absent in older files. */
   speedRegions?: SpeedRegion[]
   camera?: CameraKey[]
+  reels?: NamedReel[]
   /** Added in project version 1.5; absent in older files. */
   voiceClips?: SerializedVoiceClip[]
   /** Added in project version 1.6; absent in older files and in projects with no take. */
@@ -137,6 +139,17 @@ function base64ToBytes(data: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
+// Immutable audio can be shared between autosaves. A discarded recording
+// releases its cached encoding as soon as its Blob is no longer referenced.
+const audioEncodings = new WeakMap<Blob, string>()
+async function encodeAudio(blob: Blob) {
+  const existing = audioEncodings.get(blob)
+  if (existing !== undefined) return existing
+  const encoded = bytesToBase64(await readBlobBytes(blob))
+  audioEncodings.set(blob, encoded)
+  return encoded
+}
+
 export async function serializeVoice(
   clips: VoiceClip[],
   getAudio: (id: string) => Blob | undefined = getVoiceAudio
@@ -148,14 +161,14 @@ export async function serializeVoice(
     if (!clip.take) {
       const blob = getAudio(clip.id)
       if (!blob) continue
-      voiceClips.push({ ...clip, data: bytesToBase64(await readBlobBytes(blob)) })
+      voiceClips.push({ ...clip, data: await encodeAudio(blob) })
       continue
     }
     if (!recordings.has(clip.take.id)) {
       const blob = getAudio(clip.take.id)
       recordings.set(
         clip.take.id,
-        blob ? { id: clip.take.id, mime: clip.mime, data: bytesToBase64(await readBlobBytes(blob)) } : null
+        blob ? { id: clip.take.id, mime: clip.mime, data: await encodeAudio(blob) } : null
       )
     }
     const recording = recordings.get(clip.take.id)
@@ -242,14 +255,15 @@ function serializeShadow(shadow: unknown): { color: string; blur: number; offset
 // Serialize a Fabric.js object to plain JSON
 export function serializeFabricObject(input: fabric.Object): SerializedAnnotation['fabricData'] {
   const obj = input as SerializableFabricObject
+  const original = unrevealedGeometry(obj)
   const base = {
     type: obj.type || 'object',
     left: obj.left || 0,
     top: obj.top || 0,
     angle: obj.angle || 0,
-    scaleX: obj.scaleX || 1,
-    scaleY: obj.scaleY || 1,
-    opacity: obj.opacity ?? 1,
+    scaleX: original.scaleX || 1,
+    scaleY: original.scaleY || 1,
+    opacity: original.opacity ?? 1,
     fill: typeof obj.fill === 'string' ? obj.fill : undefined,
     stroke: obj.stroke,
     strokeWidth: obj.strokeWidth,
@@ -306,12 +320,14 @@ export function serializeProject(
   speedRegions?: SpeedRegion[],
   voice?: SerializedVoiceClip[],
   voiceRecordings?: SerializedRecording[],
-  camera?: CameraKey[]
+  camera?: CameraKey[],
+  reels?: NamedReel[]
 ): ProjectData {
   const now = new Date().toISOString()
 
   return {
-    version: camera?.length || annotations.some(a => a.sequenceOrder != null || a.sequencePause != null) ? '1.7' : '1.6',
+    version: reels?.length ? '1.8' : camera?.length || annotations.some(a => a.sequenceOrder != null || a.sequencePause != null) ? '1.7' : '1.6',
+    ...(reels?.length ? { reels: parseNamedReels(reels) } : {}),
     ...(camera?.length ? { camera: readCamera(camera) } : {}),
     name: projectName || 'Untitled Project',
     createdAt: now,
@@ -320,7 +336,6 @@ export function serializeProject(
     inPoint: inPoint ?? null,
     outPoint: outPoint ?? null,
     annotations: annotations.map(ann => {
-      if (ann.object) stripReveal(ann.object)
       return {
         id: ann.id,
         type: ann.object?.type || 'unknown',
@@ -416,6 +431,7 @@ export function importProjectFromJSON(json: string): ProjectData {
     // Older files (version < 1.1) have no `clips` field; leave it undefined
     // so callers' `project.clips ?? []` keeps working unchanged. When present,
     // sanitize so a hand-edited or malformed entry can't reach the app.
+    if (data.reels !== undefined) data.reels = parseNamedReels(data.reels)
     if (data.camera !== undefined) data.camera = readCamera(data.camera)
     if (data.clips !== undefined) {
       data.clips = sanitizeClips(data.clips)

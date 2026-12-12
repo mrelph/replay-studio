@@ -11,6 +11,7 @@ import { prepareRebuiltObject } from '@/utils/calloutGeometry'
 import { buildMagnifierOps, computeMagnifierSampleRect, MAGNIFIER_ZOOM_LEVEL, type MagnifierAnnotationLike } from './magnifierOps'
 import { alignVoiceToCarriers, buildVoiceMix, placeVoice, voiceLimitError, withVoiceFreezes } from './voiceMix'
 import type { VoiceClip, VoiceDuck } from '@/types/voice'
+import type { CameraKey } from '@/utils/camera'
 
 // Re-exported for `clipRenderer.test.ts` and any other caller that imported
 // the magnifier math from this module before it moved to `magnifierOps.ts`.
@@ -30,6 +31,7 @@ export interface RenderClipOptions {
   /** Voice clips from `useVoiceStore`; frozen ones lengthen their frame's hold, and MP4 mixes them in. */
   voiceClips?: VoiceClip[]
   voiceDuck?: VoiceDuck
+  camera?: CameraKey[]
   /** MP4 only: give the output an audio stream even when it has none (every part of a voiced reel). */
   forceAudio?: boolean
   includeDrawings: boolean
@@ -146,7 +148,7 @@ export async function renderClip(opts: RenderClipOptions): Promise<RenderClipRes
 
   if (signal.aborted) return { success: false, error: 'Cancelled' }
 
-  const camera = useCameraStore.getState().keys
+  const camera = opts.camera ?? useCameraStore.getState().keys
   const startResult = await window.electronAPI.clipEncodeStart({
     ...(camera.length ? { camera } : {}),
     outputPath,
