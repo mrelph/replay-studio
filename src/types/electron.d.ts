@@ -158,6 +158,7 @@ export interface ElectronAPI {
   // Event listeners
   onFileOpened: (callback: (filePath: string) => void) => void
   onExportClip: (callback: () => void) => void
+  showUserGuide: () => void
   onShowShortcuts: (callback: () => void) => void
   onExportProgress: (callback: (progress: ExportProgress) => void) => void
   onSaveProject: (callback: () => void) => void

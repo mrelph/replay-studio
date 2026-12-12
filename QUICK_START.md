@@ -1,6 +1,6 @@
 # Replay Studio Quick Start Guide
 
-Get up and running with Replay Studio in minutes! This guide covers the essential features to start creating video annotations.
+Open **Help → User Guide** or press **F1** to read the offline guide beside your project. Choose **Watch tutorial** for a captioned walkthrough. Use Ctrl+F or Command+F to search the guide and Enter to open the first result.
 
 ## Build a teaching clip
 

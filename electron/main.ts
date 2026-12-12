@@ -331,6 +331,34 @@ function hardenWebContents(contents: WebContents) {
 
 let mainWindow: BrowserWindow | null = null
 let audienceWindow: BrowserWindow | null = null
+let guideWindow: BrowserWindow | null = null
+
+function showUserGuide() {
+  if (guideWindow && !guideWindow.isDestroyed()) {
+    if (guideWindow.isMinimized()) guideWindow.restore()
+    guideWindow.show()
+    guideWindow.focus()
+    return
+  }
+  if (!liveMainWindow()) createWindow()
+  const guide = new BrowserWindow({
+    width: 960, height: 735, minWidth: 620, minHeight: 460,
+    title: 'Replay Studio User Guide', show: false, backgroundColor: '#0b1e2c',
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+  })
+  guideWindow = guide
+  hardenWebContents(guide.webContents)
+  guide.setMenu(null)
+  guide.once('ready-to-show', () => { if (!guide.isDestroyed()) guide.show() })
+  guide.on('closed', () => { if (guideWindow === guide) guideWindow = null })
+  const dev = process.env.VITE_DEV_SERVER_URL
+  if (dev) void guide.loadURL(dev + '?guide=true')
+  else void guide.loadFile(path.join(__dirname, '../dist/index.html'), { query: { guide: 'true' } })
+}
+
+ipcMain.on('help:guide', event => {
+  if (isFromProjectEditor(event)) showUserGuide()
+})
 const recoveryDraft = new RecoveryDraft(app.getPath('userData'))
 
 let projectDirty = false
@@ -557,6 +585,11 @@ function createWindow() {
       label: 'Help',
       submenu: [
         {
+          label: 'User Guide',
+          accelerator: 'F1',
+          click: showUserGuide,
+        },
+        {
           label: 'Keyboard Shortcuts',
           accelerator: 'CmdOrCtrl+/',
           click: () => {
@@ -570,7 +603,7 @@ function createWindow() {
               type: 'info',
               title: 'About Replay Studio',
               message: 'Replay Studio',
-              detail: 'Version 1.0.0\n\nA video markup application with telestrator-style drawing tools.',
+              detail: `Version ${app.getVersion()}\n\nVideo markup and coaching clips.`,
             })
           },
         },
@@ -601,6 +634,7 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     resetProjectClose()
+    guideWindow?.close()
     if (audienceWindow && !audienceWindow.isDestroyed()) {
       audienceWindow.close()
     }

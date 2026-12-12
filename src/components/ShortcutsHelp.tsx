@@ -28,6 +28,11 @@ export default function ShortcutsHelp({ onClose, onOpenEditor }: ShortcutsHelpPr
           <span className="text-text-tertiary text-sm">
             Press <Kbd>?</Kbd> or <Kbd>Esc</Kbd> to close
           </span>
+          {window.electronAPI && (
+            <Button variant="ghost" size="sm" onClick={() => { onClose(); window.electronAPI.showUserGuide() }}>
+              User Guide <Kbd>F1</Kbd>
+            </Button>
+          )}
           {onOpenEditor && (
             <Button variant="secondary" size="sm" onClick={onOpenEditor}>
               Edit shortcuts…

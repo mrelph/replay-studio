@@ -126,6 +126,7 @@ store, so they don't appear in the Edit Shortcuts dialog.
 
 | Shortcut | Action |
 |----------|--------|
+| `F1` | Open the offline User Guide and training video |
 | `?` / `Shift+/` | Toggle keyboard shortcuts help |
 | `Escape` | Close the open modal (help, editor, export) |
 

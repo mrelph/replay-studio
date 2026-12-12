@@ -274,6 +274,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onExportClip: (callback) => {
     ipcRenderer.on('export-clip', () => callback());
   },
+  showUserGuide: () => ipcRenderer.send('help:guide'),
   onShowShortcuts: (callback) => {
     ipcRenderer.on('show-shortcuts', () => callback());
   },
