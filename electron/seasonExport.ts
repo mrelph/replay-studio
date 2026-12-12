@@ -76,6 +76,8 @@ function runFfmpeg(
         const line = pending.slice(0, newline).trim()
         pending = pending.slice(newline + 1)
         if (line.startsWith('frame=')) frames = Number(line.slice(6)) || frames
+        // A video-only framecrc stream has one row per packet, with stream index 0.
+        if (line.startsWith('0,')) frames++
         const time = /^out_time_(?:us|ms)=(-?\d+)$/.exec(line)
         if (time) onTime?.(Number(time[1]) / 1_000_000)
       }
@@ -87,6 +89,21 @@ function runFfmpeg(
       else resolve({ code, stderr, frames })
     })
   })
+}
+
+export async function verifyAssembledFrames(
+  binary: string, file: string, expected: number, reported: number, signal: AbortSignal,
+): Promise<void> {
+  if (reported === expected) return
+  // Stream-copy progress varies across FFmpeg builds. Count the staged MP4's
+  // H.264 packets directly without decoding the video or buffering a full reel.
+  const check = await runFfmpeg(binary, [
+    '-v', 'error', '-xerror', '-i', file, '-map', '0:v:0', '-c:v', 'copy', '-f', 'framecrc', 'pipe:1',
+  ], signal)
+  if (check.code !== 0) throw new Error(check.stderr.trim() || 'Could not verify the assembled MP4')
+  if (check.frames !== expected) {
+    throw new Error(`The assembled MP4 contains ${check.frames} of ${expected} expected video frames`)
+  }
 }
 
 function sourceInput(videoPath: string, seek = 0): string[] {
@@ -306,7 +323,7 @@ export async function encodeSeasonReel(
       '-loglevel', 'error', ...buildReelAssembleArgs({ listPath, metadataPath, outputPath: stagedPath, hasAudio: true }),
     ], signal, (seconds) => report(94 + Math.floor(Math.max(0, Math.min(1, seconds * FPS / total)) * 5), 'Assembling MP4'))
     if (result.code !== 0) throw new Error(result.stderr.trim() || 'Could not assemble the MP4')
-    if (result.frames !== total) throw new Error('The assembled MP4 did not contain every reel frame')
+    await verifyAssembledFrames(binary, stagedPath, total, result.frames, signal)
     const current = await destinationStat(output)
     if (previous?.ino !== current?.ino || previous?.dev !== current?.dev ||
         previous?.size !== current?.size || previous?.mtimeMs !== current?.mtimeMs) {

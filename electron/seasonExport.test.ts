@@ -5,10 +5,24 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import ffmpeg from 'ffmpeg-static'
 import { expect, test } from 'vitest'
-import { encodeSeasonReel, validSeasonReelRequest } from './seasonExport'
+import { encodeSeasonReel, validSeasonReelRequest, verifyAssembledFrames } from './seasonExport'
 import type { SeasonReelRequest } from '../src/types/seasonExport'
 
 const run = promisify(execFile)
+
+test.runIf(!!ffmpeg)('checks the actual MP4 when stream-copy progress omits frames and rejects a short reel', async () => {
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'replay-test-frame-count-'))
+  try {
+    const file = path.join(directory, 'reel.mp4')
+    await run(ffmpeg!, ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x64:r=30',
+      '-frames:v', '12', '-c:v', 'libx264', file])
+    const { signal } = new AbortController()
+    await expect(verifyAssembledFrames(ffmpeg!, file, 12, 0, signal)).resolves.toBeUndefined()
+    await expect(verifyAssembledFrames(ffmpeg!, file, 13, 11, signal)).rejects.toThrow('12 of 13')
+  } finally {
+    await fsp.rm(directory, { recursive: true, force: true })
+  }
+})
 
 test.runIf(!!ffmpeg)('exports mixed footage with stereo audio, an animated intro and ordered chapters', async () => {
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'replay-test-season-'))
@@ -132,8 +146,13 @@ test.runIf(!!ffmpeg)('exports an inline card and synchronized comparison using t
     expect(result).toEqual({ status: 'saved', path: output, starts: [2, 84 / 30, 107 / 30, 128 / 30] })
 
     const { stdout: chapters } = await run(ffmpeg!, ['-v', 'error', '-i', output, '-f', 'ffmetadata', '-'])
-    expect(chapters).toContain('START=2800\nEND=3567\ntitle=Discuss the gap')
-    expect(chapters).toContain('START=3567\nEND=4267\ntitle=Same drill')
+    // FFmpeg can emit different chapter time bases for identical MP4 times.
+    const chapterTimes = chapters.split('[CHAPTER]').slice(1).map(section => {
+      const [, num, den, start, end, title] = /TIMEBASE=(\d+)\/(\d+)\s+START=(\d+)\s+END=(\d+)\s+title=([^\r\n]+)/.exec(section)!
+      const ms = (value: string) => Math.round(Number(value) * Number(num) * 1000 / Number(den))
+      return [ms(start), ms(end), title]
+    })
+    expect(chapterTimes.slice(2, 4)).toEqual([[2800, 3567, 'Discuss the gap'], [3567, 4267, 'Same drill']])
     const { stderr: timestamps } = await run(ffmpeg!, [
       '-i', output, '-an', '-vf', "select='eq(n,84)+eq(n,107)+eq(n,128)',showinfo", '-f', 'null', '-',
     ])
