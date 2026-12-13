@@ -1,3 +1,5 @@
+import { createPreGameClient } from './preGameClient'
+import { parsePreGameSnapshot } from '../src/utils/preGameSnapshot'
 import { ProductionFiles } from './productionFiles'
 import { randomUUID } from 'node:crypto'
 import { SeasonLibrary } from './seasonLibrary'
@@ -772,6 +774,33 @@ ipcMain.handle('dialog:loadProject', async () => {
 function isFromProjectEditor(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   return isFromMainWindow(event.sender) && event.senderFrame === event.sender.mainFrame
 }
+
+let preGame: ReturnType<typeof createPreGameClient> | undefined
+function preGameForEditor(event: Electron.IpcMainInvokeEvent) {
+  if (!isFromProjectEditor(event)) throw new Error('Only the editor can access PreGame.')
+  return preGame ??= createPreGameClient(app.getPath('userData'))
+}
+
+ipcMain.handle('pregame:state', event => preGameForEditor(event).getState())
+ipcMain.handle('pregame:signIn', (event, email, password) => preGameForEditor(event).signIn(email, password))
+ipcMain.handle('pregame:signOut', event => preGameForEditor(event).signOut())
+ipcMain.handle('pregame:team', (event, id) => preGameForEditor(event).selectTeam(id))
+ipcMain.handle('pregame:games', (event, page) => preGameForEditor(event).listGames(page))
+ipcMain.handle('pregame:game', (event, id) => preGameForEditor(event).getGame(id))
+ipcMain.handle('pregame:file', async event => {
+  if (!isFromProjectEditor(event) || !mainWindow) throw new Error('Only the editor can import games.')
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import PreGame game', properties: ['openFile'], filters: [{ name: 'PreGame export', extensions: ['json'] }],
+  })
+  if (result.canceled || !result.filePaths.length) return null
+  const file = result.filePaths[0]
+  const stat = await fsp.stat(file)
+  if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error('Choose a PreGame JSON export under 16 MB.')
+  let value: unknown
+  try { value = JSON.parse(await fsp.readFile(file, 'utf8')) }
+  catch { throw new Error('Could not read the PreGame JSON file.') }
+  return parsePreGameSnapshot(value)
+})
 
 ipcMain.handle('project:readRecoveryDraft', (event) => {
   if (!isFromProjectEditor(event)) throw new Error('Only the editor can read its recovery draft')

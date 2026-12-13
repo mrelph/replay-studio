@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "gameId": "game-a",
+  "teamId": "team-a",
+  "teamName": "Ice Falcons",
+  "date": "2026-12-03",
+  "opponent": "Ridge Wolves",
+  "season": "2026–27",
+  "score": "1–1",
+  "roster": [
+    {
+      "id": "skater-a",
+      "number": "17",
+      "name": "Avery Example",
+      "position": "forward"
+    }
+  ],
+  "lines": [
+    {
+      "id": "line-a",
+      "kind": "forwardLines",
+      "players": [
+        null,
+        "skater-a",
+        null
+      ]
+    }
+  ],
+  "plays": [
+    {
+      "id": "fact-2",
+      "kind": "event",
+      "label": "Goal for",
+      "note": "",
+      "playerIds": [
+        "skater-a"
+      ],
+      "period": 1,
+      "clockRemainingMs": 897000,
+      "mediaId": null,
+      "mediaTimeMs": null
+    },
+    {
+      "id": "fact-5",
+      "kind": "event",
+      "label": "Clean entry",
+      "note": "Carry with support",
+      "playerIds": [],
+      "period": 1,
+      "clockRemainingMs": 886000,
+      "mediaId": null,
+      "mediaTimeMs": null
+    },
+    {
+      "id": "fact-7",
+      "kind": "event",
+      "label": "Goal against",
+      "note": "",
+      "playerIds": [],
+      "period": 1,
+      "clockRemainingMs": 875000,
+      "mediaId": null,
+      "mediaTimeMs": null
+    },
+    {
+      "id": "moment-a",
+      "kind": "moment",
+      "label": "Offensive play",
+      "note": "Watch the entry.",
+      "playerIds": [
+        "skater-a"
+      ],
+      "period": 1,
+      "clockRemainingMs": null,
+      "mediaId": "recording-a",
+      "mediaTimeMs": 8500
+    },
+    {
+      "id": "fact-1",
+      "kind": "shift",
+      "label": "Avery Example shift",
+      "note": "",
+      "playerIds": [
+        "skater-a"
+      ],
+      "period": 1,
+      "clockRemainingMs": 900000,
+      "mediaId": null,
+      "mediaTimeMs": null,
+      "endClockRemainingMs": 889000,
+      "endMediaTimeMs": null
+    },
+    {
+      "id": "fact-6",
+      "kind": "penalty",
+      "label": "2 min penalty for",
+      "note": "",
+      "playerIds": [
+        "skater-a"
+      ],
+      "period": 1,
+      "clockRemainingMs": 880000,
+      "mediaId": null,
+      "mediaTimeMs": null,
+      "endClockRemainingMs": 875000,
+      "endMediaTimeMs": null
+    }
+  ],
+  "media": [
+    {
+      "id": "recording-a",
+      "name": "Period 1",
+      "anchors": [
+        {
+          "period": 1,
+          "clockRemainingMs": 900000,
+          "mediaTimeMs": 500
+        }
+      ]
+    }
+  ]
+}

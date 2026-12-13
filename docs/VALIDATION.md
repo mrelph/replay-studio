@@ -69,3 +69,9 @@ The presentation check builds a six-slide, two-game storyboard and verifies bran
 The recovery check runs at 800 × 600 in a fresh profile. It opens Find plays, loops a cut, switches views, saves a reel, downloads a backup, removes and moves a temporary project, cancels one restore, confirms another and reconnects the moved game. It pauses an active player export via the Reload menu, confirms no automatic restart, then resumes it and verifies a single output file and an empty recovery queue.
 
 The tactics check also saves and reloads a sequence with a player pulse, passing lane and coverage zone. It samples both clip and season MP4s to verify that the arrow extends and the zone appears and fades at the same times.
+
+## PreGame
+
+After a production build, run `npx electron scripts/validate-pregame.cjs`. It creates a temporary recording and profile, imports a synthetic game from PreGame and checks manual alignment, matching a recording, preview, narrow controls, shifts, player assignments, notes, save and reopen. Set `REPLAY_PREGAME_SCREENSHOT` to a PNG path for a capture. This check does not require a live account.
+
+For a live acceptance check, sign in with a test team and compare the chosen game, lineup and recorded plays against PreGame. Confirm that selecting a different team changes the list. Compare the same game downloaded from Review Studio to the direct import. Check a period with a stoppage, then reopen the saved project offline. Keep real team files and credentials out of test fixtures.

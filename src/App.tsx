@@ -1,3 +1,4 @@
+import PreGame from './components/PreGame/PreGame'
 import { restoreDrawings } from './utils/restoreDrawings'
 import Season, {type Tab as SeasonTab} from './components/Season/Season'
 import { pending, useProductionStore } from './stores/productionStore'
@@ -113,6 +114,7 @@ function App() {
   /** Tags to start the reel dialog from; null when it's closed. */
   const [reelDialogTags, setReelDialogTags] = useState<string[] | null>(null)
   const [exportSelection, setExportSelection] = useState<{ ids?: string[]; name?: string }>({})
+  const [preGame, setPreGame] = useState(false)
   const [season, setSeason] = useState<SeasonTab>()
   const jobStatus = useProductionStore(s => {
     if (s.storageError) return 'Check export queue'
@@ -566,6 +568,11 @@ function App() {
     setReelDialogTags(tags)
   }
   const openRange = () => { finishCalloutEdit(); setShowExport(true) }
+  const openPreGame = () => {
+    finishCalloutEdit()
+    videoElement?.pause()
+    setPreGame(true)
+  }
   const openSeason = (tab:SeasonTab = 'Games') => {
     finishCalloutEdit()
     videoElement?.pause()
@@ -586,6 +593,7 @@ function App() {
   const mainPanel = useWorkspaceStore.getInitialState().layouts[workspace].panel!
   const commands: Command[] = [
     { label: 'Open video', category: 'File', run: handleOpenFile },
+    { label: 'PreGame · Import and align game video', category: 'Library', run: openPreGame },
     { label: 'Season library', category: 'Library', run: () => openSeason() },
     { label: 'Find plays across games', category: 'Season library', run: () => openSeason('Plays') },
     { label: 'Player development and reports', category: 'Season library', run: () => openSeason('Players') },
@@ -763,7 +771,7 @@ function App() {
                     review={() => { switchTo('Review'); openPanel('clips') }} />
                 </aside>}
                 {inspector === 'library' && <aside aria-label="Library inspector" className="editor-inspector">
-                  <Library season={() => openSeason()} key={videoKey} close={closeInspector} collect={collect} game={file => void loadVideo(file)}
+                  <Library preGame={openPreGame} season={() => openSeason()} key={videoKey} close={closeInspector} collect={collect} game={file => void loadVideo(file)}
                     open={file => void handleLoadProject(undefined, file)} />
                 </aside>}
               </div>
@@ -773,7 +781,7 @@ function App() {
             </div>
           </>
         ) : (
-          <Home season={openSeason} video={file => file ? void loadVideo(file) : void handleOpenFile()}
+          <Home preGame={openPreGame} season={openSeason} video={file => file ? void loadVideo(file) : void handleOpenFile()}
             project={file => void handleLoadProject(undefined, file)} commands={() => setPalette(true)} shortcuts={() => setShowShortcuts(true)}/>
           )}
       </div>
@@ -781,6 +789,15 @@ function App() {
       {/* Modals */}
       {jobStatus && !season && <button className="fixed bottom-3 right-4 z-40 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-text shadow-lg"
         onClick={() => openSeason('Queue')}>{jobStatus}</button>}
+      {preGame && <PreGame src={videoSrc} close={() => setPreGame(false)} open={async () => {
+        const file = await window.electronAPI.openFile()
+        return file ? loadVideo(file) : null
+      }} done={start => {
+        setPreGame(false)
+        switchTo(start === undefined ? 'Library' : 'Review')
+        openPanel(start === undefined ? 'library' : 'clips')
+        if (start !== undefined) useVideoStore.getState().seek(start)
+      }} />}
       {season && <Season initial={season} close={() => setSeason(undefined)} open={file => void handleLoadProject(undefined, file)} />}
       {palette && <CommandPalette commands={commands} close={() => setPalette(false)} />}
       {feedback && videoSrc && <FeedbackDialog videoSrc={videoSrc} onClose={() => setFeedback(false)} />}

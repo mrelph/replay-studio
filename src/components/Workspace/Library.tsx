@@ -1,4 +1,4 @@
-import { Film, FolderOpen, X, PackageOpen } from 'lucide-react'
+import { CalendarDays, Film, FolderOpen, X, PackageOpen } from 'lucide-react'
 import { useState } from 'react'
 import { Button, IconButton } from '@/components/ui'
 import RecentProjects from '@/components/RecentProjects'
@@ -6,6 +6,7 @@ import TeamProfiles from '@/components/Teams/TeamProfiles'
 import { useAppStore } from '@/stores/appStore'
 
 interface Props {
+  preGame: () => void
   open: (path?: string) => void
   game: (path: string) => void
   close: () => void
@@ -13,7 +14,7 @@ interface Props {
   collect: () => void
 }
 
-export default function Library({ open, game, close, collect, season }: Props) {
+export default function Library({ preGame,  open, game, close, collect, season }: Props) {
   const [teams, setTeams] = useState(true)
   const files = useAppStore(s => s.recentFiles)
   const remove = useAppStore(s => s.removeRecentFile)
@@ -24,6 +25,7 @@ export default function Library({ open, game, close, collect, season }: Props) {
         <IconButton size="sm" aria-label="Close library" onClick={close}><X size={16} /></IconButton>
       </div>
       <Button className="w-full" size="sm" onClick={season}><Film size={15}/>Season library</Button>
+      <Button className="w-full" size="sm" variant="secondary" onClick={preGame}><CalendarDays size={15}/>PreGame</Button>
       <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-surface-sunken">
         <Button size="sm" aria-pressed={teams} variant={teams ? 'primary' : 'ghost'} onClick={() => setTeams(true)}>Team profiles</Button>
         <Button size="sm" aria-pressed={!teams} variant={teams ? 'ghost' : 'primary'} onClick={() => setTeams(false)}>Games & projects</Button>

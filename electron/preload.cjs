@@ -3,6 +3,15 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
 contextBridge.exposeInMainWorld('electronAPI', {
+  preGame: {
+    getState: () => ipcRenderer.invoke('pregame:state'),
+    signIn: (email, password) => ipcRenderer.invoke('pregame:signIn', email, password),
+    signOut: () => ipcRenderer.invoke('pregame:signOut'),
+    selectTeam: team => ipcRenderer.invoke('pregame:team', team),
+    listGames: page => ipcRenderer.invoke('pregame:games', page),
+    getGame: game => ipcRenderer.invoke('pregame:game', game),
+  },
+  openPreGameFile: () => ipcRenderer.invoke('pregame:file'),
   // File.path was removed in Electron 32; this is the supported replacement.
   getPathForFile: (file) => {
     try {

@@ -22,6 +22,19 @@ export const topics: Topic[] = [
     tip: 'Keep this guide beside the editor. Click back in the editor before using a shortcut to control the game.',
   },
   {
+    title: 'Import a game from PreGame',
+    intro: 'Turn recorded game events, shifts and coaching notes into editable clips. The original video stays on your computer.',
+    steps: [
+      ['Connect', 'Choose PreGame from Home or Library. Sign in, choose your team and select a game. You can also use Import JSON with a Download for Replay Studio file from PreGame Review Studio.'],
+      ['Match the video', 'Choose the original recording or use the one already open. Only select a matching PreGame recording when it has the same start and cuts. A Game Day import has fewer data sources and needs manual alignment.'],
+      ['Set a reference point', 'Pause the video where you know the game clock. Select the period, enter the remaining time as 12:43 and choose Set point. Repeat each period. Add points around stoppages. Click a point to check its position.'],
+      ['Check the clips', 'Filter by player or play type. Click a play to fill in the game clock. Use the play button to preview a cut. Estimated times can drift. Adjust the seconds before and after, select the plays you want and add them to Review. Trim them in Clips.'],
+      ['Save for later', 'Save your project to keep the roster, notes, game link and alignment. Reopen Library → PreGame to return to these suggestions offline. Already added clips keep your edits. Use Games to switch accounts or select a fresh import.'],
+    ],
+    keys: [],
+    tip: 'A saved project contains private team data, including notes from plays you did not select. Share rendered clips with their intended audience. No changes are written to the PreGame game.',
+  },
+  {
     title: 'Workspaces and favorites',
     intro: 'Switch workspaces as you move from watching a game to preparing feedback.',
     steps: [

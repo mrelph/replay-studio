@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Import a PreGame game or JSON export, align the game clock with local video, preview suggested plays and add editable clips with player tags and notes.
+
 - Home screen shortcuts, searchable season and graphics commands, and a larger play preview with loop, mute, scrubbing, keyboard navigation and a thumbnail grid.
 - Season backup review and restore with local conflict precedence, moved project reconnection and explicit recovery of interrupted background MP4 exports.
 - Timed tactical arrows, moving player highlights, labeled coverage zones and reusable sequences with two starter plays.

@@ -18,13 +18,14 @@ export function gameFromFile(id: string, data: {json: string, source: string, pr
   const project = importProjectFromJSON(data.json)
   const projectPath = data.projectPath ?? id
   const team = project.teamProfile
-  const date = typeof project.createdAt === 'string' ? project.createdAt.slice(0, 10) : ''
+  const game = team && team.id === 'pregame-' + project.preGame?.game.teamId ? project.preGame?.game : undefined
+  const date = game?.date || (typeof project.createdAt === 'string' ? project.createdAt.slice(0, 10) : '')
   return {
     id, projectPath, videoPath: data.source, sourceDuration: project.sourceDuration,
     videoUrl: data.source ? 'local-video://video/' + encodeURIComponent(data.source) : '',
     name: typeof project.name === 'string' && project.name || projectPath.split(/[\\/]/).pop() || 'Game',
     date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '', season: team?.season ?? '',
-    teamId: team?.id ?? '', teamName: team?.name ?? '', opponent: team?.opponent ?? '', score: '',
+    teamId: team?.id ?? '', teamName: team?.name ?? '', opponent: team?.opponent ?? '', score: game?.score ?? '',
     graphics: team?.graphics ?? project.graphics,
     roster: team?.roster ?? [], clips: project.clips ?? [],
     feedback: (project.playerFeedback ?? []).filter(f => (f.teamProfileId ?? '') === (team?.id ?? '')),

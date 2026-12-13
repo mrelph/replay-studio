@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, ChevronRight, Clapperboard, Film, FolderOpen, LibraryBig, ListVideo, MonitorPlay, Package, Search, Users, X } from 'lucide-react'
+import { CalendarDays, ArrowUpRight, BookOpen, ChevronRight, Clapperboard, Film, FolderOpen, LibraryBig, ListVideo, MonitorPlay, Package, Search, Users, X } from 'lucide-react'
 import { useAppStore } from '@/stores/appStore'
 import { Button, IconButton, Kbd } from '@/components/ui'
 import RecentProjects from '../RecentProjects'
@@ -36,6 +36,7 @@ function Breakout() {
 }
 
 interface Props {
+  preGame: () => void
   video: (path?: string) => void
   project: (path?: string) => void
   season: (tab?: Tab) => void
@@ -43,7 +44,7 @@ interface Props {
   shortcuts: () => void
 }
 
-export default function Home({video, project, season, commands, shortcuts}: Props) {
+export default function Home({ preGame, video, project, season, commands, shortcuts}: Props) {
   const files = useAppStore(s => s.recentFiles)
   const remove = useAppStore(s => s.removeRecentFile)
   return <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-7 py-7 text-text-primary">
@@ -53,9 +54,10 @@ export default function Home({video, project, season, commands, shortcuts}: Prop
         <div className="relative w-fit p-7 lg:p-9">
           <h1 className="text-3xl font-semibold tracking-tight">Review game film</h1>
           <p className="mt-2 text-sm text-text-secondary">Drop a video here or open a saved project.</p>
-          <div className="mt-6 flex gap-3">
+          <div className="mt-6 flex flex-wrap gap-3">
             <Button size="lg" onClick={() => video()}><Film size={16}/>Open video</Button>
             <Button size="lg" variant="secondary" onClick={() => project()}><FolderOpen size={16}/>Open project</Button>
+            <Button size="lg" variant="secondary" onClick={preGame}><CalendarDays size={16}/>PreGame</Button>
           </div>
         </div>
       </section>

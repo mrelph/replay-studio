@@ -15,6 +15,16 @@ Replay Studio is an Electron app. Load a video, draw on it, cut clips, and expor
 
 Save the project to keep its team snapshot and all players’ notes. Share only the relevant exported files with each player. See **Help → User Guide** for step-by-step instructions.
 
+## PreGame import
+
+From Home or Library, choose **PreGame**. Sign in to the hosted PreGame service, choose a team, then open a game. You can also choose **Import JSON** with a game downloaded from PreGame’s Film Room → Review Studio → Download for Replay Studio. This import reads game data. It never uploads the video or publishes edits.
+
+Choose local footage. Select a matching recording only if the video starts at exactly the same time and has the same cuts. Otherwise, pause at a known clock reading and set a point for each period. Add more around stoppages. Preview the estimated plays, adjust the lead and tail, then add selected clips. The default is eight seconds before and four after. A shift requires a known end.
+
+Save the project to keep the game, roster, lines, notes and alignment offline. **Library → PreGame** reopens the suggestions. Existing cuts keep their edits when the same plays are imported again. A full project includes private notes from the entire game. Share only intended rendered clips. Signing out removes local credentials, while linked projects keep their game data. Manage issued device keys in PreGame.
+
+The full integration reads `GET /api/mcp/v1/games/{gameId}/replay`. If that route is unavailable (HTTP 404), the app checks the scoped Game Day endpoints for events, explicit shifts, score when available, roster and lines. This mode has no Review Studio moments, derived shifts or recording sync points. The version 1 handoff is illustrated by [the synthetic game](scripts/fixtures/pregame.json).
+
 ## Season library
 
 The home screen opens common season tasks directly. With a game open, use **Cmd+K** on Mac or **Ctrl+K** on Windows and Linux to find season tools, tactical sequences, titles and motion controls.

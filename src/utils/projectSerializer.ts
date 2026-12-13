@@ -1,3 +1,5 @@
+import type { PreGameLink } from '../types/preGame'
+import { readPreGameLink } from './preGameSnapshot'
 import { readSmartCollections, type SmartCollection } from '@/stores/smartCollectionStore'
 import { readTeamProfile, type TeamProfile } from '@/stores/teamProfileStore'
 import { parsePlayerFeedback, type PlayerFeedback } from '@/stores/feedbackStore'
@@ -100,6 +102,7 @@ export interface ProjectData {
   videoPath?: string
   graphics?: GraphicsKit
   teamProfile?: TeamProfile
+  preGame?: PreGameLink
   smartCollections?: SmartCollection[]
   playerFeedback?: PlayerFeedback[]
   sourceDuration?: number
@@ -486,6 +489,7 @@ export function importProjectFromJSON(json: string): ProjectData {
     if (data.voiceRecordings !== undefined && !Array.isArray(data.voiceRecordings)) data.voiceRecordings = []
 
     if (data.graphics !== undefined) data.graphics = readKit(data.graphics)
+    if (data.preGame !== undefined) data.preGame = readPreGameLink(data.preGame)
     if (data.teamProfile !== undefined) data.teamProfile = readTeamProfile(data.teamProfile)
     if (data.smartCollections !== undefined) data.smartCollections = readSmartCollections(data.smartCollections)
     if (data.playerFeedback !== undefined) data.playerFeedback = parsePlayerFeedback(data.playerFeedback)
